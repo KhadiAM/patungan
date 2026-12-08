@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Link2, Plus, Trash2, UserPlus, X } from 'lucide-react';
-import { computeSplit, rupiah, whatsappText } from './lib/split';
+import { Check, Copy, Link2, Plus, Trash2 } from 'lucide-react';
+import { computeSplit, whatsappText } from './lib/split';
 import { SAMPLE, decode, encode } from './lib/share';
 
 const REPO = 'https://github.com/KhadiAM/patungan';
@@ -39,6 +39,29 @@ function toStored(st) {
 
 const digits = (v) => v.replace(/[^\d]/g, '');
 const thousands = (v) => (v === '' ? '' : Number(v).toLocaleString('id-ID'));
+const num = (n) => Math.round(n).toLocaleString('id-ID');
+
+// Warna avatar tiap orang.
+const AVATAR = ['#e4572e', '#f3a712', '#4f8a4b', '#3d6fb6', '#9b5de5', '#c2185b', '#00897b', '#6d4c41'];
+const initials = (name) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase())
+    .join('') || '?';
+
+function Avatar({ person, index, size = 'h-9 w-9 text-sm', dim = false }) {
+  return (
+    <span
+      aria-hidden
+      className={`grid shrink-0 place-items-center rounded-full border-2 border-ink font-bold text-white transition-opacity ${size} ${dim ? 'opacity-25' : ''}`}
+      style={{ background: AVATAR[index % AVATAR.length] }}
+    >
+      {initials(person.name)}
+    </span>
+  );
+}
 
 function useCopied() {
   const [key, setKey] = useState(null);
@@ -54,28 +77,63 @@ function useCopied() {
   return [key, copy];
 }
 
-function NumberField({ label, value, onChange, suffix, prefix }) {
+/* ---------- Struk ---------- */
+
+function Line({ left, right, bold, indent }) {
   return (
-    <label className="block text-sm">
-      <span className="font-medium">{label}</span>
-      <span className="field mt-1.5 flex items-center gap-1.5 focus-within:border-signal">
-        {prefix && <span className="text-muted">{prefix}</span>}
-        <input
-          className="w-full min-w-0 bg-transparent outline-none"
-          inputMode="numeric"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        />
-        {suffix && <span className="text-muted">{suffix}</span>}
-      </span>
-    </label>
+    <div className={`flex justify-between gap-3 ${bold ? 'font-bold' : ''} ${indent ? 'pl-4 text-[13px] text-neutral-500' : ''}`}>
+      <span className="truncate">{left}</span>
+      <span className="shrink-0">{right}</span>
+    </div>
   );
 }
+
+function Receipt({ title, result, opts }) {
+  const now = new Date();
+  const stamp = `${now.toLocaleDateString('id-ID')} ${now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`;
+  return (
+    <div className="receipt px-6 pt-7 text-[14px] leading-6" aria-label="Struk patungan">
+      <p className="text-center text-lg font-bold tracking-[0.25em]">PATUNGAN</p>
+      {title && <p className="text-center uppercase">{title}</p>}
+      <p className="text-center text-[13px] text-neutral-500">{stamp}</p>
+
+      <div className="dash my-3" />
+      {result.rows.map((r) => (
+        <div key={r.id} className="mb-2">
+          <Line left={(r.name || 'Tanpa nama').toUpperCase()} right={num(r.pay)} bold />
+          <Line left="pesanan" right={num(r.base)} indent />
+          {Math.round(r.discount) > 0 && <Line left="diskon" right={`-${num(r.discount)}`} indent />}
+          {Math.round(r.service) > 0 && <Line left="service" right={num(r.service)} indent />}
+          {Math.round(r.tax) > 0 && <Line left="pajak" right={num(r.tax)} indent />}
+          {Math.round(r.shipping) > 0 && <Line left="ongkir" right={num(r.shipping)} indent />}
+        </div>
+      ))}
+
+      <div className="dash my-3" />
+      <Line left="SUBTOTAL" right={num(result.subtotal)} />
+      {result.discount > 0 && <Line left="DISKON" right={`-${num(result.discount)}`} />}
+      {result.service > 0 && <Line left={`SERVICE ${opts.servicePct}%`} right={num(result.service)} />}
+      {result.tax > 0 && <Line left={`PAJAK ${opts.taxPct}%`} right={num(result.tax)} />}
+      {result.shipping > 0 && <Line left="ONGKIR" right={num(result.shipping)} />}
+      <div className="my-2 border-t-2 border-double border-neutral-400" />
+      <Line left="TOTAL" right={`Rp ${num(result.total)}`} bold />
+      {result.surplus > 0 && <Line left="dibulatkan, lebih" right={num(result.surplus)} indent />}
+
+      <div className="dash my-3" />
+      <p className="text-center text-[13px] text-neutral-500">
+        terima kasih,
+        <br />
+        jangan lupa transfer :)
+      </p>
+    </div>
+  );
+}
+
+/* ---------- Aplikasi ---------- */
 
 export default function App() {
   const [st, setSt] = useState(() => fromStored(decode(window.location.hash) ?? SAMPLE));
   const [newName, setNewName] = useState('');
-  const [open, setOpen] = useState(null);
   const [copied, copy] = useCopied();
   const { title, people, items, opts } = st;
 
@@ -97,8 +155,7 @@ export default function App() {
     e.preventDefault();
     const name = newName.trim();
     if (!name) return;
-    const p = { id: newId(), name };
-    set({ people: [...people, p] });
+    set({ people: [...people, { id: newId(), name }] });
     setNewName('');
   };
 
@@ -111,137 +168,138 @@ export default function App() {
   const toggleEater = (it, pid) =>
     setItem(it.id, { eaters: it.eaters.includes(pid) ? it.eaters.filter((x) => x !== pid) : [...it.eaters, pid] });
 
+  const percent = (key, label) => (
+    <label className="block text-sm">
+      <span className="font-medium">{label}</span>
+      <span className="input mt-1 flex items-center gap-1 focus-within:border-ink">
+        <input
+          className="w-full min-w-0 bg-transparent outline-none"
+          inputMode="decimal"
+          value={opts[key]}
+          onChange={(e) => setOpt({ [key]: e.target.value.replace(/[^\d.]/g, '') })}
+        />
+        <span className="text-soft">%</span>
+      </span>
+    </label>
+  );
+
   return (
     <div className="min-h-screen">
-      <header className="border-b border-rule">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <p className="flex items-center gap-2 font-medium">
-            <span aria-hidden className="block h-2 w-2 rotate-45 bg-signal" />
-            Patungan
-          </p>
-          <nav className="flex items-center gap-4 text-sm text-muted">
-            <a href={REPO} target="_blank" rel="noreferrer" className="hover:text-ink">
-              Kode sumber
-            </a>
-            <a href={AUTHOR} target="_blank" rel="noreferrer" className="hover:text-ink">
-              Pembuat
-            </a>
-          </nav>
-        </div>
-      </header>
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 md:py-12">
+        <header className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-sm font-medium uppercase tracking-widest text-tomato">Patungan</p>
+            <h1 className="mt-1 text-4xl font-bold tracking-tight sm:text-5xl">Siapa bayar berapa?</h1>
+            <p className="mt-2 max-w-xl text-soft">
+              Tulis pesanan, tandai siapa yang ikut makan. Diskon, service, dan pajak dibagi sesuai porsi masing-masing.
+            </p>
+          </div>
+          <input
+            className="input max-w-xs border-ink text-lg font-medium"
+            value={title}
+            onChange={(e) => set({ title: e.target.value })}
+            placeholder="Acaranya apa?"
+            aria-label="Judul patungan"
+          />
+        </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-10 sm:px-6 md:py-14">
-        <h1 className="max-w-2xl text-3xl font-medium tracking-tight sm:text-4xl">
-          Bagi tagihan sesuai yang dimakan, bukan dibagi rata.
-        </h1>
-        <p className="mt-3 max-w-2xl text-muted">
-          Diskon, service, dan pajak dibagi proporsional. Ongkir dibagi rata. Totalnya selalu sama dengan struk.
-        </p>
-
-        <div className="mt-10 grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_23rem]">
           <div className="min-w-0 space-y-6">
             {/* ---------- Orang ---------- */}
-            <section className="card p-5 sm:p-6" aria-labelledby="people-title">
-              <div className="flex flex-wrap items-baseline justify-between gap-3">
-                <h2 id="people-title" className="font-mono text-xs text-muted">
-                  Siapa saja ({people.length})
-                </h2>
-                <input
-                  className="field max-w-xs font-sans"
-                  value={title}
-                  onChange={(e) => set({ title: e.target.value })}
-                  placeholder="Judul, misalnya Makan malam"
-                  aria-label="Judul patungan"
-                />
-              </div>
-              <ul className="mt-4 flex flex-wrap gap-2">
-                {people.map((p) => (
-                  <li key={p.id} className="flex items-center gap-1 rounded-full border border-rule bg-paper py-1 pl-3 pr-1 text-sm">
-                    {p.name}
-                    <button
-                      onClick={() => removePerson(p.id)}
-                      aria-label={`Hapus ${p.name}`}
-                      className="grid h-6 w-6 place-items-center rounded-full text-muted hover:bg-raised hover:text-signal"
-                    >
-                      <X className="h-3.5 w-3.5" />
+            <section className="box p-5 sm:p-6" aria-labelledby="who">
+              <h2 id="who" className="text-lg font-bold">
+                Yang ikut <span className="text-soft">({people.length})</span>
+              </h2>
+              <ul className="mt-4 flex flex-wrap gap-3">
+                {people.map((p, i) => (
+                  <li key={p.id} className="flex items-center gap-2 rounded-full border-2 border-ink bg-white py-1 pl-1 pr-2">
+                    <Avatar person={p} index={i} size="h-8 w-8 text-xs" />
+                    <span className="font-medium">{p.name}</span>
+                    <button onClick={() => removePerson(p.id)} aria-label={`Hapus ${p.name}`} className="px-1 text-soft hover:text-tomato">
+                      ×
                     </button>
                   </li>
                 ))}
+                <li>
+                  <form onSubmit={addPerson} className="flex items-center gap-2">
+                    <input
+                      className="input w-36 rounded-full py-1.5"
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
+                      placeholder="Tambah nama"
+                      aria-label="Nama orang baru"
+                    />
+                    <button className="grid h-9 w-9 place-items-center rounded-full border-2 border-ink bg-mustard" aria-label="Tambah orang">
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </form>
+                </li>
               </ul>
-              <form onSubmit={addPerson} className="mt-3 flex gap-2">
-                <input
-                  className="field max-w-xs font-sans"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Nama"
-                  aria-label="Nama orang baru"
-                />
-                <button className="inline-flex items-center gap-1.5 rounded-xl border border-rule px-3 text-sm hover:border-ink/40">
-                  <UserPlus className="h-4 w-4" /> Tambah
-                </button>
-              </form>
             </section>
 
             {/* ---------- Pesanan ---------- */}
-            <section className="card p-5 sm:p-6" aria-labelledby="items-title">
-              <h2 id="items-title" className="font-mono text-xs text-muted">
+            <section className="box p-5 sm:p-6" aria-labelledby="menu">
+              <h2 id="menu" className="text-lg font-bold">
                 Pesanan
               </h2>
-              <ul className="mt-4 divide-y divide-rule">
+              <ul className="mt-4 space-y-4">
                 {items.map((it) => (
-                  <li key={it.id} className="py-4 first:pt-0">
-                    <div className="grid grid-cols-[1fr_4.5rem_2rem] items-center gap-2 sm:grid-cols-[1fr_7.5rem_4rem_2rem]">
+                  <li key={it.id} className="rounded-2xl border-2 border-line bg-white p-3">
+                    <div className="grid grid-cols-[1fr_4rem_2rem] items-center gap-2 sm:grid-cols-[1fr_8rem_4rem_2rem]">
                       <input
-                        className="field col-span-3 font-sans sm:col-span-1"
+                        className="input col-span-3 font-medium sm:col-span-1"
                         value={it.name}
                         onChange={(e) => setItem(it.id, { name: e.target.value })}
                         placeholder="Nama menu"
                         aria-label="Nama menu"
                       />
-                      <input
-                        className="field"
-                        inputMode="numeric"
-                        value={thousands(it.price)}
-                        onChange={(e) => setItem(it.id, { price: digits(e.target.value) })}
-                        placeholder="Harga"
-                        aria-label={`Harga ${it.name}`}
-                      />
-                      <input
-                        className="field"
-                        inputMode="numeric"
-                        value={it.qty}
-                        onChange={(e) => setItem(it.id, { qty: digits(e.target.value) })}
-                        placeholder="Qty"
-                        aria-label={`Jumlah ${it.name}`}
-                      />
+                      <span className="input flex items-center gap-1 focus-within:border-ink">
+                        <span className="text-sm text-soft">Rp</span>
+                        <input
+                          className="w-full min-w-0 bg-transparent outline-none"
+                          inputMode="numeric"
+                          value={thousands(it.price)}
+                          onChange={(e) => setItem(it.id, { price: digits(e.target.value) })}
+                          aria-label={`Harga ${it.name}`}
+                        />
+                      </span>
+                      <span className="input flex items-center gap-1 focus-within:border-ink">
+                        <span className="text-sm text-soft">×</span>
+                        <input
+                          className="w-full min-w-0 bg-transparent outline-none"
+                          inputMode="numeric"
+                          value={it.qty}
+                          onChange={(e) => setItem(it.id, { qty: digits(e.target.value) })}
+                          aria-label={`Jumlah ${it.name}`}
+                        />
+                      </span>
                       <button
                         onClick={() => set({ items: items.filter((x) => x.id !== it.id) })}
                         aria-label={`Hapus ${it.name || 'menu'}`}
-                        className="grid h-9 w-8 place-items-center rounded-lg text-muted hover:bg-raised hover:text-signal"
+                        className="grid h-9 w-8 place-items-center text-soft hover:text-tomato"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <span className="mr-1 text-xs text-muted">Dimakan:</span>
-                      {people.map((p) => {
+                    <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                      <span className="mr-1 text-xs text-soft">dimakan</span>
+                      {people.map((p, i) => {
                         const on = it.eaters.includes(p.id);
                         return (
                           <button
                             key={p.id}
                             onClick={() => toggleEater(it, p.id)}
                             aria-pressed={on}
-                            className={`rounded-full border px-2.5 py-0.5 text-xs ${
-                              on ? 'border-ink bg-ink text-paper' : 'border-rule text-muted hover:border-ink/40'
-                            }`}
+                            aria-label={`${p.name} ${on ? 'ikut' : 'tidak ikut'} makan ${it.name}`}
+                            title={p.name}
                           >
-                            {p.name}
+                            <Avatar person={p} index={i} size="h-8 w-8 text-xs" dim={!on} />
                           </button>
                         );
                       })}
                       <button
                         onClick={() => setItem(it.id, { eaters: people.map((p) => p.id) })}
-                        className="ml-1 text-xs text-muted underline-offset-2 hover:text-ink hover:underline"
+                        className="ml-1 rounded-full border border-line px-2.5 py-0.5 text-xs text-soft hover:border-ink hover:text-ink"
                       >
                         semua
                       </button>
@@ -251,34 +309,40 @@ export default function App() {
               </ul>
               <button
                 onClick={() => set({ items: [...items, { id: newId(), name: '', price: '', qty: '1', eaters: [] }] })}
-                className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-dashed border-rule px-3 py-2 text-sm text-muted hover:border-ink/40 hover:text-ink"
+                className="mt-4 inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-mustard px-4 py-2 text-sm font-medium"
               >
                 <Plus className="h-4 w-4" /> Tambah menu
               </button>
               {result.unassigned?.length > 0 && (
-                <p className="mt-3 text-xs text-signal">
-                  Belum ada yang dipilih untuk: {result.unassigned.join(', ')}. Sementara dibagi ke semua orang.
+                <p className="mt-3 text-sm text-tomato">
+                  Belum ada yang ditandai untuk {result.unassigned.join(', ')}, jadi dibagi ke semua dulu.
                 </p>
               )}
             </section>
 
             {/* ---------- Biaya tambahan ---------- */}
-            <section className="card p-5 sm:p-6" aria-labelledby="extra-title">
-              <h2 id="extra-title" className="font-mono text-xs text-muted">
-                Biaya tambahan
+            <section className="box p-5 sm:p-6" aria-labelledby="extra">
+              <h2 id="extra" className="text-lg font-bold">
+                Biaya lain
               </h2>
               <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
-                <NumberField label="Service" suffix="%" value={opts.servicePct} onChange={(v) => setOpt({ servicePct: v.replace(/[^\d.]/g, '') })} />
-                <NumberField label="Pajak" suffix="%" value={opts.taxPct} onChange={(v) => setOpt({ taxPct: v.replace(/[^\d.]/g, '') })} />
-                <NumberField
-                  label="Ongkir"
-                  prefix="Rp"
-                  value={thousands(String(opts.shipping || ''))}
-                  onChange={(v) => setOpt({ shipping: Number(digits(v)) || 0 })}
-                />
+                {percent('servicePct', 'Service')}
+                {percent('taxPct', 'Pajak')}
+                <label className="block text-sm">
+                  <span className="font-medium">Ongkir</span>
+                  <span className="input mt-1 flex items-center gap-1 focus-within:border-ink">
+                    <span className="text-soft">Rp</span>
+                    <input
+                      className="w-full min-w-0 bg-transparent outline-none"
+                      inputMode="numeric"
+                      value={thousands(String(opts.shipping || ''))}
+                      onChange={(e) => setOpt({ shipping: Number(digits(e.target.value)) || 0 })}
+                    />
+                  </span>
+                </label>
                 <label className="block text-sm">
                   <span className="font-medium">Diskon</span>
-                  <span className="field mt-1.5 flex items-center gap-1.5 focus-within:border-signal">
+                  <span className="input mt-1 flex items-center gap-1 focus-within:border-ink">
                     <input
                       className="w-full min-w-0 bg-transparent outline-none"
                       inputMode="numeric"
@@ -289,7 +353,7 @@ export default function App() {
                     <select
                       value={opts.discount.type}
                       onChange={(e) => setOpt({ discount: { type: e.target.value, value: 0 } })}
-                      className="bg-transparent text-muted outline-none"
+                      className="bg-transparent text-soft outline-none"
                       aria-label="Jenis diskon"
                     >
                       <option value="idr">Rp</option>
@@ -298,120 +362,55 @@ export default function App() {
                   </span>
                 </label>
               </div>
-              <fieldset className="mt-5">
-                <legend className="text-sm font-medium">Pembulatan</legend>
-                <div className="mt-2 flex flex-wrap gap-1 rounded-xl border border-rule p-1 sm:w-fit">
-                  {[
-                    [1, 'Pas'],
-                    [100, 'Rp100'],
-                    [500, 'Rp500'],
-                    [1000, 'Rp1.000'],
-                  ].map(([v, l]) => (
-                    <button
-                      key={v}
-                      onClick={() => setOpt({ rounding: v })}
-                      aria-pressed={Number(opts.rounding) === v}
-                      className={`rounded-lg px-3 py-1.5 text-sm ${Number(opts.rounding) === v ? 'bg-ink text-paper' : 'text-muted hover:text-ink'}`}
-                    >
-                      {l}
-                    </button>
-                  ))}
-                </div>
-                <p className="mt-2 text-xs text-muted">
-                  "Pas" membagi sampai rupiah dan totalnya sama dengan struk. Pilihan lain membulatkan ke atas.
-                </p>
-              </fieldset>
+              <div className="mt-5 flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-medium">Bulatkan:</span>
+                {[
+                  [1, 'pas'],
+                  [100, '100'],
+                  [500, '500'],
+                  [1000, '1.000'],
+                ].map(([v, l]) => (
+                  <button
+                    key={v}
+                    onClick={() => setOpt({ rounding: v })}
+                    aria-pressed={Number(opts.rounding) === v}
+                    className={`rounded-full border-2 px-3 py-1 ${Number(opts.rounding) === v ? 'border-ink bg-ink text-card' : 'border-line hover:border-ink'}`}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
             </section>
           </div>
 
-          {/* ---------- Hasil ---------- */}
-          <aside className="space-y-4 lg:sticky lg:top-6 lg:self-start" aria-live="polite">
-            <div className="card p-5 sm:p-6">
-              <h2 className="font-mono text-xs text-muted">Yang harus dibayar</h2>
-              {result.error ? (
-                <p className="mt-3 text-signal">{result.error}</p>
-              ) : (
-                <>
-                  <ul className="mt-3 divide-y divide-rule">
-                    {result.rows.map((r) => (
-                      <li key={r.id}>
-                        <button
-                          onClick={() => setOpen(open === r.id ? null : r.id)}
-                          aria-expanded={open === r.id}
-                          className="flex w-full items-baseline justify-between gap-3 py-3 text-left"
-                        >
-                          <span className="font-medium">{r.name}</span>
-                          <span className="font-mono">{rupiah(r.pay)}</span>
-                        </button>
-                        {open === r.id && (
-                          <dl className="grid grid-cols-2 gap-y-1 pb-3 font-mono text-xs text-muted">
-                            {[
-                              ['Pesanan', r.base],
-                              ['Diskon', -r.discount],
-                              ['Service', r.service],
-                              ['Pajak', r.tax],
-                              ['Ongkir', r.shipping],
-                            ]
-                              .filter(([, v]) => Math.round(v) !== 0)
-                              .map(([k, v]) => (
-                                <div key={k} className="contents">
-                                  <dt>{k}</dt>
-                                  <dd className="text-right">{rupiah(v)}</dd>
-                                </div>
-                              ))}
-                          </dl>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                  <dl className="mt-2 space-y-1 border-t border-rule pt-3 text-sm">
-                    {[
-                      ['Subtotal', result.subtotal],
-                      ['Diskon', -result.discount],
-                      ['Service', result.service],
-                      ['Pajak', result.tax],
-                      ['Ongkir', result.shipping],
-                    ]
-                      .filter(([, v]) => v !== 0)
-                      .map(([k, v]) => (
-                        <div key={k} className="flex justify-between text-muted">
-                          <dt>{k}</dt>
-                          <dd className="font-mono">{rupiah(v)}</dd>
-                        </div>
-                      ))}
-                    <div className="flex justify-between pt-1 text-base font-medium">
-                      <dt>Total struk</dt>
-                      <dd className="font-mono">{rupiah(result.total)}</dd>
-                    </div>
-                    {result.surplus > 0 && (
-                      <p className="text-xs text-muted">Karena dibulatkan, terkumpul {rupiah(result.surplus)} lebih dari struk.</p>
-                    )}
-                  </dl>
-                </>
-              )}
-            </div>
-
-            {!result.error && (
-              <div className="flex flex-wrap gap-2">
-                <button
-                  onClick={() => copy('wa', whatsappText(title, result, opts))}
-                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-ink px-4 py-3 text-sm font-medium text-paper hover:bg-signal"
-                >
-                  {copied === 'wa' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                  {copied === 'wa' ? 'Teks disalin' : 'Salin untuk WhatsApp'}
-                </button>
-                <button
-                  onClick={() => copy('link', window.location.href)}
-                  className="card inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm"
-                >
-                  {copied === 'link' ? <Check className="h-4 w-4 text-signal" /> : <Link2 className="h-4 w-4" />}
-                  {copied === 'link' ? 'Disalin' : 'Link'}
-                </button>
-              </div>
+          {/* ---------- Struk ---------- */}
+          <aside className="space-y-5 lg:sticky lg:top-6 lg:self-start" aria-live="polite">
+            {result.error ? (
+              <p className="box p-5 text-tomato">{result.error}</p>
+            ) : (
+              <>
+                <Receipt title={title} result={result} opts={opts} />
+                <div className="flex gap-3">
+                  <button
+                    onClick={() => copy('wa', whatsappText(title, result, opts))}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-full border-2 border-ink bg-tomato px-4 py-3 font-medium text-white shadow-[3px_3px_0_var(--ink)] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none"
+                  >
+                    {copied === 'wa' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                    {copied === 'wa' ? 'Tersalin!' : 'Salin ke WhatsApp'}
+                  </button>
+                  <button
+                    onClick={() => copy('link', window.location.href)}
+                    className="flex items-center gap-2 rounded-full border-2 border-ink bg-card px-4 py-3 font-medium shadow-[3px_3px_0_var(--ink)] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none"
+                    aria-label="Salin link"
+                  >
+                    {copied === 'link' ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
+                  </button>
+                </div>
+              </>
             )}
             <button
               onClick={() => setSt(fromStored({ title: '', people: [], items: [], opts: SAMPLE.opts }))}
-              className="text-xs text-muted underline-offset-2 hover:text-ink hover:underline"
+              className="text-sm text-soft underline-offset-4 hover:text-ink hover:underline"
             >
               Mulai dari kosong
             </button>
@@ -419,11 +418,16 @@ export default function App() {
         </div>
       </main>
 
-      <footer className="border-t border-rule">
-        <div className="mx-auto flex max-w-6xl flex-wrap justify-between gap-2 px-4 py-5 font-mono text-xs text-muted sm:px-6">
-          <span>Patungan · Khadi Akbar Mulyadi</span>
-          <span>Semua dihitung di browser, tidak ada data yang dikirim.</span>
-        </div>
+      <footer className="mx-auto flex max-w-6xl flex-wrap justify-between gap-2 px-4 pb-8 text-sm text-soft sm:px-6">
+        <span>Dibuat oleh Khadi Akbar Mulyadi</span>
+        <span className="flex gap-4">
+          <a href={REPO} target="_blank" rel="noreferrer" className="hover:text-ink">
+            Kode sumber
+          </a>
+          <a href={AUTHOR} target="_blank" rel="noreferrer" className="hover:text-ink">
+            Portofolio
+          </a>
+        </span>
       </footer>
     </div>
   );

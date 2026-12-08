@@ -1,94 +1,90 @@
 @import "tailwindcss";
 
+/* Hangat dan santai; hasilnya dicetak seperti struk kasir. */
 :root {
-  --paper: #f3f1ec;
-  --ink: #17160f;
-  --muted: #6d695f;
-  --rule: #d8d4ca;
-  --signal: #b83a18;
-  --ok: #2f7a4c;
-  --raised: #ebe8e1;
-  --card: #fbfaf7;
-  --card-shadow: 0 1px 0 rgb(23 22 15 / 0.03), 0 18px 40px -26px rgb(23 22 15 / 0.35);
+  --bg: #fbefd9;
+  --card: #fffaf0;
+  --ink: #2b2118;
+  --soft: #7a6a58;
+  --line: #ead9bd;
+  --tomato: #e4572e;
+  --mustard: #f3a712;
+  --leaf: #4f8a4b;
+  --receipt: #fffefa;
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #111110;
-    --ink: #ebe9e3;
-    --muted: #8f8b82;
-    --rule: #2a2926;
-    --signal: #ff7247;
-    --ok: #6cc893;
-    --raised: #1a1a18;
-    --card: #181816;
-    --card-shadow: inset 0 1px 0 rgb(255 255 255 / 0.03), 0 18px 40px -22px rgb(0 0 0 / 0.75);
-    color-scheme: dark;
-  }
-}
-
 @theme inline {
-  --color-paper: var(--paper);
-  --color-ink: var(--ink);
-  --color-muted: var(--muted);
-  --color-rule: var(--rule);
-  --color-signal: var(--signal);
-  --color-ok: var(--ok);
-  --color-raised: var(--raised);
+  --color-bg: var(--bg);
   --color-card: var(--card);
-  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-tomato: var(--tomato);
+  --color-mustard: var(--mustard);
+  --color-leaf: var(--leaf);
+  --color-receipt: var(--receipt);
+  --font-sans: "Rubik", system-ui, sans-serif;
+  --font-receipt: "Courier Prime", "Courier New", monospace;
 }
 
 html,
 body {
-  background: var(--paper);
+  background: var(--bg);
   color: var(--ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
 ::selection {
-  background: var(--signal);
-  color: var(--paper);
+  background: var(--mustard);
 }
 
 @layer base {
   :focus-visible {
-    outline: 2px solid var(--signal);
+    outline: 2px solid var(--tomato);
     outline-offset: 2px;
   }
 }
 
-.card {
+.box {
   background: var(--card);
-  border: 1px solid var(--rule);
-  border-radius: 1rem;
-  box-shadow: var(--card-shadow);
+  border: 2px solid var(--ink);
+  border-radius: 1.25rem;
+  box-shadow: 4px 4px 0 var(--ink);
 }
 
-.field {
+.input {
   width: 100%;
-  border: 1px solid var(--rule);
-  border-radius: 0.6rem;
-  background: var(--paper);
-  padding: 0.5rem 0.65rem;
-  font-family: var(--font-mono);
-  font-size: 0.875rem;
+  border: 2px solid var(--line);
+  border-radius: 0.75rem;
+  background: #fff;
+  padding: 0.5rem 0.7rem;
   outline: none;
   transition: border-color 0.15s;
 }
 
-.field:focus {
-  border-color: var(--signal);
+.input:focus {
+  border-color: var(--ink);
 }
 
-.field[aria-invalid='true'] {
-  border-color: var(--signal);
-  background: color-mix(in srgb, var(--signal) 8%, var(--paper));
+/* Struk thermal: kertas putih, tepi bawah bergerigi. */
+.receipt {
+  background: var(--receipt);
+  font-family: var(--font-receipt);
+  color: #222;
+  filter: drop-shadow(0 14px 18px rgb(43 33 24 / 0.18));
+  --tooth: 10px;
+  mask:
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / var(--tooth) 51% repeat-x,
+    linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth) / 2) no-repeat;
+  padding-bottom: calc(1.5rem + var(--tooth));
+}
+
+.dash {
+  border-top: 1.5px dashed #9a9a9a;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; animation: none !important; }
+  *, *::before, *::after { transition: none !important; }
 }
