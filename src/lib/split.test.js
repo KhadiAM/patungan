@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import { computeSplit, rupiah, whatsappText } from './split';
+
+const people = [
+  { id: 'a', name: 'Andi' },
+  { id: 'b', name: 'Budi' },
+  { id: 'c', name: 'Citra' },
+];
+
+describe('computeSplit', () => {
+  it('membagi menu ke orang yang memakannya', () => {
+    const r = computeSplit(people, [
+      { name: 'Nasi goreng', price: 30000, qty: 1, eaters: ['a'] },
+      { name: 'Pizza', price: 90000, qty: 1, eaters: ['a', 'b', 'c'] },
+    ]);
+    expect(r.rows.map((x) => x.pay)).toEqual([60000, 30000, 30000]);
+    expect(r.total).toBe(120000);
+  });
+
+  it('menghitung service lalu pajak dari harga + service', () => {
+    const r = computeSplit(people.slice(0, 1), [{ name: 'Kopi', price: 100000, qty: 1, eaters: ['a'] }], {
+      servicePct: 5,
+      taxPct: 10,
+    });
+    // 100.000 + 5.000 service + 10% x 105.000 = 115.500
+    expect(r.total).toBe(115500);
+    expect(r.service).toBe(5000);
+    expect(r.tax).toBe(10500);
+  });
+
+  it('membagi diskon secara proporsional', () => {
+    const r = computeSplit(
+      people.slice(0, 2),
+      [
+        { name: 'A', price: 75000, qty: 1, eaters: ['a'] },
+        { name: 'B', price: 25000, qty: 1, eaters: ['b'] },
+      ],
+      { discount: { type: 'idr', value: 20000 } },
+    );
+    expect(r.rows.map((x) => x.pay)).toEqual([60000, 20000]);
+  });
+
+  it('jumlah semua orang selalu sama dengan total saat dibulatkan per rupiah', () => {
+    for (let n = 1; n <= 200; n++) {
+      const items = [
+        { name: 'X', price: 10001 * n, qty: 1, eaters: ['a', 'b', 'c'] },
+        { name: 'Y', price: 3333, qty: n % 4, eaters: ['b'] },
+      ];
+      const r = computeSplit(people, items, { servicePct: 5, taxPct: 11, discount: { type: 'pct', value: 7 } });
+      expect(r.paid).toBe(r.total);
+      expect(r.surplus).toBe(0);
+    }
+  });
+
+  it('membulatkan ke atas ke Rp1.000 dan mencatat kelebihannya', () => {
+    const r = computeSplit(people, [{ name: 'Bakso', price: 50000, qty: 1, eaters: [] }], { rounding: 1000 });
+    expect(r.rows.every((x) => x.pay % 1000 === 0)).toBe(true);
+    expect(r.rows[0].pay).toBe(17000);
+    expect(r.surplus).toBe(3 * 17000 - 50000);
+    expect(r.unassigned).toEqual(['Bakso']);
+  });
+
+  it('membagi ongkir rata', () => {
+    const r = computeSplit(people, [{ name: 'Teh', price: 0, qty: 1, eaters: ['a'] }], { shipping: 15000 });
+    expect(r.rows.map((x) => x.pay)).toEqual([5000, 5000, 5000]);
+  });
+
+  it('diskon tidak bisa melebihi subtotal', () => {
+    const r = computeSplit(people.slice(0, 1), [{ name: 'Teh', price: 5000, qty: 1, eaters: ['a'] }], {
+      discount: { type: 'idr', value: 999999 },
+    });
+    expect(r.total).toBe(0);
+  });
+
+  it('butuh minimal satu orang', () => {
+    expect(computeSplit([], []).error).toBeTruthy();
+  });
+});
+
+describe('teks', () => {
+  it('memformat rupiah', () => {
+    expect(rupiah(1250000).replace(/\s/g, ' ')).toMatch(/Rp\s?1\.250\.000/);
+  });
+
+  it('membuat ringkasan untuk WhatsApp', () => {
+    const opts = { servicePct: 5, taxPct: 10 };
+    const r = computeSplit(people.slice(0, 1), [{ name: 'Kopi', price: 100000, qty: 1, eaters: ['a'] }], opts);
+    const text = whatsappText('Makan siang', r, opts);
+    expect(text).toContain('*Patungan: Makan siang*');
+    expect(text).toContain('- Andi:');
+    expect(text).toContain('service 5%, pajak 10%');
+  });
+});

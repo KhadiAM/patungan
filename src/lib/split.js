@@ -1,0 +1,101 @@
+/*
+ * Menghitung patungan.
+ *
+ * Urutan perhitungan, mengikuti struk restoran di Indonesia:
+ * 1. Harga tiap menu dibagi rata ke orang yang ikut memakannya.
+ * 2. Diskon dibagi proporsional terhadap porsi masing-masing.
+ * 3. Service dihitung dari harga setelah diskon.
+ * 4. Pajak (PB1) dihitung dari harga setelah diskon + service.
+ * 5. Ongkir atau biaya tetap lain dibagi rata ke semua orang.
+ * 6. Pembulatan: ke rupiah terdekat dengan total yang tetap sama dengan struk,
+ *    atau dibulatkan ke atas ke Rp100/500/1.000 dengan sisa ditampilkan.
+ */
+
+export function computeSplit(people, items, opts = {}) {
+  const { servicePct = 0, taxPct = 0, discount = { type: 'idr', value: 0 }, shipping = 0, rounding = 1 } = opts;
+  if (!people.length) return { error: 'Tambahkan minimal satu orang.' };
+
+  const ids = people.map((p) => p.id);
+  const base = Object.fromEntries(ids.map((id) => [id, 0]));
+  const unassigned = [];
+
+  for (const it of items) {
+    const line = Math.max(0, Number(it.price) || 0) * Math.max(0, Number(it.qty) || 0);
+    if (!line) continue;
+    let eaters = (it.eaters ?? []).filter((id) => ids.includes(id));
+    if (!eaters.length) {
+      // Menu tanpa pemakan dianggap dimakan bersama.
+      unassigned.push(it.name || 'Tanpa nama');
+      eaters = ids;
+    }
+    for (const id of eaters) base[id] += line / eaters.length;
+  }
+
+  const subtotal = ids.reduce((s, id) => s + base[id], 0);
+  const rawDiscount =
+    discount.type === 'pct' ? (subtotal * (Number(discount.value) || 0)) / 100 : Number(discount.value) || 0;
+  const discountTotal = Math.min(Math.max(rawDiscount, 0), subtotal);
+  const shipEach = (Math.max(0, Number(shipping) || 0)) / ids.length;
+
+  const rows = people.map((p) => {
+    const share = subtotal ? base[p.id] / subtotal : 0;
+    const disc = discountTotal * share;
+    const afterDisc = base[p.id] - disc;
+    const service = (afterDisc * (Number(servicePct) || 0)) / 100;
+    const tax = ((afterDisc + service) * (Number(taxPct) || 0)) / 100;
+    const exact = afterDisc + service + tax + shipEach;
+    return { id: p.id, name: p.name, base: base[p.id], discount: disc, service, tax, shipping: shipEach, exact };
+  });
+
+  const exactTotal = rows.reduce((s, r) => s + r.exact, 0);
+  const total = Math.round(exactTotal);
+  const unit = [1, 100, 500, 1000].includes(Number(rounding)) ? Number(rounding) : 1;
+
+  if (unit === 1) {
+    // Metode sisa terbesar: bulatkan ke bawah, lalu bagikan sisa rupiah ke pecahan terbesar,
+    // supaya jumlah semua orang sama persis dengan total struk.
+    const floors = rows.map((r) => Math.floor(r.exact));
+    let left = total - floors.reduce((s, v) => s + v, 0);
+    const order = rows
+      .map((r, i) => ({ i, frac: r.exact - Math.floor(r.exact) }))
+      .sort((a, b) => b.frac - a.frac || a.i - b.i);
+    for (const { i } of order) {
+      if (left <= 0) break;
+      floors[i] += 1;
+      left -= 1;
+    }
+    rows.forEach((r, i) => (r.pay = floors[i]));
+  } else {
+    rows.forEach((r) => (r.pay = Math.ceil(r.exact / unit - 1e-9) * unit));
+  }
+
+  const paid = rows.reduce((s, r) => s + r.pay, 0);
+  return {
+    rows,
+    subtotal: Math.round(subtotal),
+    discount: Math.round(discountTotal),
+    service: Math.round(rows.reduce((s, r) => s + r.service, 0)),
+    tax: Math.round(rows.reduce((s, r) => s + r.tax, 0)),
+    shipping: Math.round(Math.max(0, Number(shipping) || 0)),
+    total,
+    paid,
+    surplus: paid - total,
+    unassigned,
+  };
+}
+
+export const rupiah = (n) =>
+  new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Math.round(n));
+
+export function whatsappText(title, result, opts) {
+  const lines = [`*Patungan${title ? `: ${title}` : ''}*`, `Total struk: ${rupiah(result.total)}`, ''];
+  for (const r of result.rows) lines.push(`- ${r.name || 'Tanpa nama'}: ${rupiah(r.pay)}`);
+  const notes = [];
+  if (result.discount) notes.push(`diskon ${rupiah(result.discount)}`);
+  if (Number(opts.servicePct)) notes.push(`service ${opts.servicePct}%`);
+  if (Number(opts.taxPct)) notes.push(`pajak ${opts.taxPct}%`);
+  if (result.shipping) notes.push(`ongkir ${rupiah(result.shipping)}`);
+  if (notes.length) lines.push('', `Sudah termasuk ${notes.join(', ')}.`);
+  if (result.surplus > 0) lines.push(`Dibulatkan, lebih ${rupiah(result.surplus)} dari total struk.`);
+  return lines.join('\n');
+}
