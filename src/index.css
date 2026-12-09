@@ -1,88 +1,131 @@
 @import "tailwindcss";
 
-/* Hangat dan santai; hasilnya dicetak seperti struk kasir. */
+/*
+  Buku nota kontan: kertas putih, garis dan tulisan cetak bertinta merah,
+  isian ditulis dengan tinta biru. Hasil tiap orang jadi lembar rangkap berwarna
+  seperti kertas karbon nota (putih, merah muda, kuning, biru, hijau).
+*/
 :root {
-  --bg: #fbefd9;
-  --card: #fffaf0;
-  --ink: #2b2118;
-  --soft: #7a6a58;
-  --line: #ead9bd;
-  --tomato: #e4572e;
-  --mustard: #f3a712;
-  --leaf: #4f8a4b;
-  --receipt: #fffefa;
+  --desk: #d8dbd5;
+  --paper: #fffffb;
+  --print: #c8323c; /* tinta cetak merah */
+  --rule: #e9a2a7; /* garis kolom */
+  --pen: #1f3a93; /* tinta pulpen biru */
+  --ink: #26221f;
+  --soft: #6f6862;
   color-scheme: light;
 }
 
 @theme inline {
-  --color-bg: var(--bg);
-  --color-card: var(--card);
+  --color-desk: var(--desk);
+  --color-paper: var(--paper);
+  --color-print: var(--print);
+  --color-rule: var(--rule);
+  --color-pen: var(--pen);
   --color-ink: var(--ink);
   --color-soft: var(--soft);
-  --color-line: var(--line);
-  --color-tomato: var(--tomato);
-  --color-mustard: var(--mustard);
-  --color-leaf: var(--leaf);
-  --color-receipt: var(--receipt);
-  --font-sans: "Rubik", system-ui, sans-serif;
-  --font-receipt: "Courier Prime", "Courier New", monospace;
+  --font-sans: "Zilla Slab", Georgia, serif;
+  --font-pen: "Courier Prime", "Courier New", monospace;
 }
 
 html,
 body {
-  background: var(--bg);
+  background: var(--desk);
   color: var(--ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
-::selection {
-  background: var(--mustard);
-}
-
 @layer base {
   :focus-visible {
-    outline: 2px solid var(--tomato);
+    outline: 2px solid var(--pen);
     outline-offset: 2px;
   }
 }
 
-.box {
-  background: var(--card);
-  border: 2px solid var(--ink);
-  border-radius: 1.25rem;
-  box-shadow: 4px 4px 0 var(--ink);
+.nota {
+  background: var(--paper);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15), 0 10px 30px -12px rgb(0 0 0 / 0.35);
 }
 
-.input {
+/* Isian yang "ditulis" di atas garis titik-titik. */
+.blank {
   width: 100%;
-  border: 2px solid var(--line);
-  border-radius: 0.75rem;
-  background: #fff;
-  padding: 0.5rem 0.7rem;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px dotted var(--print);
+  padding: 0.1rem 0.15rem;
+  color: var(--pen);
+  font-family: var(--font-pen);
   outline: none;
-  transition: border-color 0.15s;
 }
 
-.input:focus {
-  border-color: var(--ink);
+.blank:focus {
+  border-bottom-style: solid;
+  background: rgb(31 58 147 / 0.05);
 }
 
-/* Struk thermal: kertas putih, tepi bawah bergerigi. */
-.receipt {
-  background: var(--receipt);
-  font-family: var(--font-receipt);
-  color: #222;
-  filter: drop-shadow(0 14px 18px rgb(43 33 24 / 0.18));
-  --tooth: 10px;
-  mask:
-    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / var(--tooth) 51% repeat-x,
-    linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth) / 2) no-repeat;
-  padding-bottom: calc(1.5rem + var(--tooth));
+/* Isian di dalam sel tabel nota: tanpa garis, tabelnya sudah bergaris. */
+.cell {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  padding: 0.35rem 0.4rem;
+  color: var(--pen);
+  font-family: var(--font-pen);
+  outline: none;
 }
 
-.dash {
-  border-top: 1.5px dashed #9a9a9a;
+.cell:focus {
+  background: rgb(31 58 147 / 0.06);
+}
+
+/* Tabel nota dengan garis kolom merah. */
+.ledger {
+  border: 1.5px solid var(--print);
+}
+
+.ledger th {
+  border-bottom: 1.5px solid var(--print);
+  color: var(--print);
+  font-weight: 600;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0.3rem 0.4rem;
+}
+
+.ledger th + th,
+.ledger td + td {
+  border-left: 1px solid var(--rule);
+}
+
+.ledger tbody tr {
+  border-bottom: 1px solid var(--rule);
+}
+
+/* Lembar rangkap: deretan lubang di atas, bekas sobekan dari buku nota. */
+.copy {
+  position: relative;
+  padding-top: 1.1rem;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12), 0 6px 16px -8px rgb(0 0 0 / 0.3);
+}
+
+.copy::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  background: radial-gradient(circle at 6px 3px, var(--desk) 2px, transparent 2.6px) 0 0 / 12px 6px repeat-x;
+}
+
+.pen {
+  font-family: var(--font-pen);
+  color: var(--pen);
 }
 
 @media (prefers-reduced-motion: reduce) {

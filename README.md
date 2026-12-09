@@ -56,4 +56,7 @@ GitHub Pages lewat [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
 
 ## Teknologi
 
-React 19, Vite, Tailwind CSS, Vitest. Font: Rubik dan Courier Prime (untuk struk).
+React 19, Vite, Tailwind CSS, Vitest. Tampilannya meniru nota kontan rangkap
+yang biasa dibeli di toko alat tulis: tiap orang mendapat satu lembar dengan
+warna kertas rangkapnya sendiri. Font: Zilla Slab untuk cetakan nota dan Courier
+Prime untuk isian.
