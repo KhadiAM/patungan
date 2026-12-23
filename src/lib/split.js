@@ -5,14 +5,15 @@
  * 1. Harga tiap menu dibagi rata ke orang yang ikut memakannya.
  * 2. Diskon dibagi proporsional terhadap porsi masing-masing.
  * 3. Service dihitung dari harga setelah diskon.
- * 4. Pajak (PB1) dihitung dari harga setelah diskon + service.
+ * 4. Pajak (PB1) dihitung dari harga setelah diskon + service. Sebagian tempat
+ *    menghitungnya dari harga saja; itu dipilih lewat opts.taxBase = 'subtotal'.
  * 5. Ongkir atau biaya tetap lain dibagi rata ke semua orang.
  * 6. Pembulatan: ke rupiah terdekat dengan total yang tetap sama dengan struk,
  *    atau dibulatkan ke atas ke Rp100/500/1.000 dengan sisa ditampilkan.
  */
 
 export function computeSplit(people, items, opts = {}) {
-  const { servicePct = 0, taxPct = 0, discount = { type: 'idr', value: 0 }, shipping = 0, rounding = 1 } = opts;
+  const { servicePct = 0, taxPct = 0, taxBase = 'service', discount = { type: 'idr', value: 0 }, shipping = 0, rounding = 1 } = opts;
   if (!people.length) return { error: 'Tambahkan minimal satu orang.' };
 
   const ids = people.map((p) => p.id);
@@ -42,7 +43,7 @@ export function computeSplit(people, items, opts = {}) {
     const disc = discountTotal * share;
     const afterDisc = base[p.id] - disc;
     const service = (afterDisc * (Number(servicePct) || 0)) / 100;
-    const tax = ((afterDisc + service) * (Number(taxPct) || 0)) / 100;
+    const tax = ((afterDisc + (taxBase === 'subtotal' ? 0 : service)) * (Number(taxPct) || 0)) / 100;
     const exact = afterDisc + service + tax + shipEach;
     return { id: p.id, name: p.name, base: base[p.id], discount: disc, service, tax, shipping: shipEach, exact };
   });

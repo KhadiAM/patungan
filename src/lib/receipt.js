@@ -1,0 +1,221 @@
+/*
+ * Membaca teks hasil OCR struk restoran menjadi daftar menu dan biaya tambahan.
+ *
+ * OCR hanya menghasilkan teks mentah. Di sini teks itu dipilah per baris:
+ * - baris dengan nominal di ujung kanan dianggap menu, sampai bertemu Subtotal/Total;
+ * - baris Service, Pajak/PB1, Diskon, dan Pembulatan dikenali dari kata kuncinya;
+ * - persen service dan pajak dihitung dari nominalnya, bukan dari tulisan "10%",
+ *   karena tulisan persen sering tidak dicetak atau salah terbaca.
+ * Hasilnya dicocokkan ke TOTAL yang tercetak supaya salah baca ketahuan.
+ */
+
+const KEYS = {
+  subtotal: /\bsub\s*-?\s*tota[l1]\b/i,
+  total: /\b(grand\s*)?tota[l1]\b|\bjumlah\s*(bayar|tagihan)\b/i,
+  service: /\bserv[i1l]ce?\b|\bservis\b|\bsvc\b|\bs\.?\s?c\b|\blayanan\b/i,
+  tax: /\bpb\s*[1il]\b|\bpbi\b|\bpajak\b|\btax\b|\bppn\b/i,
+  discount: /\bdis[ck]\w*|\bdiskon\b|\bpotongan\b|\bpromo\b|\bvoucher\b/i,
+  rounding: /\bpembulatan\b|\brounding\b/i,
+  // Baris pembayaran di bawah total, bukan bagian dari tagihan.
+  payment: /\btunai\b|\bcash\b|\bkembali(an)?\b|\bchange\b|\bdebit\b|\bkredit\b|\bqris\b|\bkartu\b|\bcard\b|\bovo\b|\bgopay\b|\bdana\b|\bshopee\s*pay\b|\bbayar\b/i,
+  // Kepala struk yang kebetulan berakhir dengan angka.
+  header: /\bnpwp\b|\btelp?\b|\bhp\b|\bwa\b|\bmeja\b|\btable\b|\bkasir\b|\bcashier\b|\bwaiter\b|\border\b|\bno\b|\binvoice\b|\btrx\b|\btgl\b|\btanggal\b|\bdate\b|\bjam\b|\bpax\b|\btamu\b/i,
+};
+
+// Nominal di ujung kanan baris: 64.000 / 64,000 / 64000 / Rp 64.000 / 64.000,00 / -5.000 / (5.000)
+const AMOUNT = /(-|\()?\s*(?:rp\.?\s*)?(\d{1,3}(?:[.,]\s?\d{3})+|\d{4,7})(?:[.,]00)?\s*\)?\s*$/i;
+const SMALL = /(-)?\s*(?:rp\.?\s*)?(\d{1,4})\s*$/i; // pembulatan bisa hanya puluhan rupiah
+const MIN_PRICE = 500;
+
+/** Memperbaiki salah baca OCR yang umum di dalam angka: O->0, l/I->1, S->5, B->8. */
+function fixDigits(line) {
+  return line.replace(/[\dOoIlSB.,]{4,}\s*\)?\s*$/, (tail) =>
+    /\d/.test(tail) ? tail.replace(/[Oo]/g, '0').replace(/[Il]/g, '1').replace(/S/g, '5').replace(/B/g, '8') : tail,
+  );
+}
+
+function splitAmount(raw, re = AMOUNT) {
+  const line = fixDigits(raw);
+  const m = line.match(re);
+  if (!m) return null;
+  const value = Number(m[2].replace(/[.,\s]/g, ''));
+  if (!value) return null;
+  return { label: line.slice(0, m.index).trim(), value, negative: Boolean(m[1]) };
+}
+
+/** Jumlah porsi dan harga satuan dari label: "2 Nasi", "2x Nasi", "Nasi x2", "Nasi 2 @32.000", "2 x 32.000". */
+function splitQty(label) {
+  let qty = 1;
+  let unit = null;
+  let name = label;
+  const at = name.match(/\s*@\s*(?:rp\.?\s*)?([\d.,]+)\s*$/i);
+  if (at) {
+    unit = Number(at[1].replace(/[.,]/g, '')) || null;
+    name = name.slice(0, at.index).trim();
+  }
+  const timesUnit = name.match(/^(\d{1,2})\s*[xX×]\s*(?:rp\.?\s*)?([\d.,]{4,})$/i); // "2 x 32.000"
+  let m;
+  if (timesUnit) {
+    qty = timesUnit[1];
+    unit = Number(timesUnit[2].replace(/[.,]/g, ''));
+    name = '';
+  } else if ((m = name.match(/^(\d{1,2})\s*[xX×]?\s+(.+)$/))) [, qty, name] = m;
+  else if ((m = name.match(/^(.+?)\s+[xX×]\s?(\d{1,2})$/)) || (m = name.match(/^(.+?)\s+(\d{1,2})\s?[xX×]?$/))) [, name, qty] = m;
+  name = name.replace(/[.\-_:=*]+$/, '').trim();
+  return { qty: Math.max(Number(qty), 1), name, unit };
+}
+
+const hasWord = (s) => /[a-z]{2,}/i.test(s);
+const round2 = (x) => Math.round(x * 100) / 100;
+// Persen yang lazim (5, 10, 11, 7.5) dirapikan kalau hasil baginya nyaris tepat.
+const tidyPct = (x) => {
+  const half = Math.round(x * 2) / 2;
+  return Math.abs(x - half) < 0.05 ? half : round2(x);
+};
+const roundness = (x) => Math.abs(x - Math.round(x * 2) / 2);
+const fmt = (n) => n.toLocaleString('id-ID');
+
+export function parseReceipt(text) {
+  const lines = String(text)
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  const items = [];
+  const found = { subtotal: null, service: 0, tax: 0, discount: 0, rounding: 0, total: null };
+  let inItems = true;
+  let pendingName = ''; // nama menu yang harganya ada di baris berikutnya
+  const unknown = []; // baris bernominal setelah daftar menu yang labelnya tidak dikenali
+
+  for (const line of lines) {
+    if (KEYS.rounding.test(line)) {
+      const r = splitAmount(line) ?? splitAmount(line, SMALL);
+      if (r) found.rounding += r.negative ? -r.value : r.value;
+      continue;
+    }
+    const a = splitAmount(line);
+    if (!a) {
+      if (inItems && hasWord(line) && !KEYS.header.test(line)) pendingName = line;
+      continue;
+    }
+    const label = a.label;
+
+    if (KEYS.subtotal.test(label)) {
+      found.subtotal = a.value;
+      inItems = false;
+    } else if (KEYS.service.test(label)) {
+      found.service += a.value;
+      inItems = false;
+    } else if (KEYS.tax.test(label)) {
+      found.tax += a.value;
+      inItems = false;
+    } else if (KEYS.discount.test(label)) {
+      found.discount += a.value;
+    } else if (KEYS.total.test(label)) {
+      found.total = a.value; // total pertama; baris setelahnya pembayaran
+      break;
+    } else if (KEYS.payment.test(label)) {
+      break;
+    } else if (!inItems) {
+      unknown.push({ label, value: a.value });
+    } else if (!KEYS.header.test(label) && a.value >= MIN_PRICE) {
+      let { qty, name, unit } = splitQty(label);
+      if (!hasWord(name)) {
+        // "2 x 32.000  64.000" di bawah nama menu.
+        if (!pendingName) continue;
+        name = splitQty(pendingName).name;
+      }
+      if (unit && unit * qty !== a.value && a.value % qty !== 0) unit = null;
+      const exact = a.value % qty === 0;
+      items.push({ name, qty: unit || exact ? qty : 1, price: unit ?? (exact ? a.value / qty : a.value) });
+    }
+    pendingName = '';
+  }
+
+  const itemsSum = items.reduce((s, it) => s + it.qty * it.price, 0);
+  let subtotal = found.subtotal ?? itemsSum;
+  let base = Math.max(subtotal - found.discount, 0);
+
+  // Kalau hasil baca belum cocok dengan TOTAL, coba perbaikan untuk salah baca OCR:
+  // - subtotal rusak ("261.000" jadi "261.008"): pakai jumlah baris menu;
+  // - label rusak ("PB1 10%" jadi "PSI 108"): baris tak dikenal dipakai sebagai pajak/service;
+  // - digit rusak ("13.050" jadi "13.059"): nominal dirapikan ke persen yang bulat, karena
+  //   restoran menghitung service dan pajak dari persen yang pasti.
+  // Perbaikan hanya diterima kalau hasilnya persis cocok dengan TOTAL, dan selalu ditampilkan.
+  const guesses = [];
+  const fits = (b, svc, tax) => Math.abs(b + svc + tax + found.rounding - found.total) <= 1;
+  const snapTo = (amount, of) => {
+    if (!amount || !of) return amount;
+    const v = Math.round((of * tidyPct((amount / of) * 100)) / 100);
+    return Math.abs(v - amount) <= amount * 0.01 ? v : amount;
+  };
+  const options = (amount, label, of) =>
+    amount
+      ? [{ v: amount }, { v: snapTo(amount, of[0]), fixed: label }, { v: snapTo(amount, of[1]), fixed: label }]
+      : [{ v: 0 }, ...unknown.map((u) => ({ v: u.value, line: u.label, as: label }))];
+
+  const bases = [subtotal, ...(itemsSum && itemsSum !== subtotal ? [itemsSum] : [])];
+  // Semua kombinasi perbaikan, urut dari yang paling sedikit mengubah hasil baca.
+  function* candidates() {
+    for (const sub of bases) {
+      const b = Math.max(sub - found.discount, 0);
+      for (const s of options(found.service, 'service', [b, b]))
+        for (const t of options(found.tax, 'pajak', [b + s.v, b])) if (!(s.line && s.line === t.line)) yield { sub, b, s, t };
+    }
+  }
+
+  if (found.total != null && base && !fits(base, found.service, found.tax)) {
+    const hit = [...candidates()].find(({ b, s, t }) => fits(b, s.v, t.v));
+    if (hit) {
+      const { sub, b, s, t } = hit;
+      if (sub !== subtotal) guesses.push(`Subtotal terbaca ${fmt(subtotal)}, dipakai jumlah menu ${fmt(sub)} supaya cocok dengan TOTAL.`);
+      for (const [o, was] of [
+        [s, found.service],
+        [t, found.tax],
+      ]) {
+        if (o.line) guesses.push(`Baris "${o.line}" tidak dikenali dan dianggap ${o.as}, karena nominalnya pas menutup selisih ke TOTAL.`);
+        else if (o.fixed && o.v !== was) guesses.push(`${o.fixed === 'pajak' ? 'Pajak' : 'Service'} terbaca ${fmt(was)}, dibetulkan jadi ${fmt(o.v)} supaya cocok dengan TOTAL.`);
+      }
+      subtotal = sub;
+      base = b;
+      found.service = s.v;
+      found.tax = t.v;
+    }
+  }
+
+  const servicePct = base && found.service ? tidyPct((found.service / base) * 100) : 0;
+  let taxPct = 0;
+  let taxBase = 'service';
+  if (base && found.tax) {
+    const withService = (found.tax / (base + found.service)) * 100;
+    const priceOnly = (found.tax / base) * 100;
+    if (found.service && roundness(priceOnly) + 0.01 < roundness(withService)) {
+      taxBase = 'subtotal';
+      taxPct = tidyPct(priceOnly);
+    } else taxPct = tidyPct(withService);
+  }
+
+  const computed = base + found.service + found.tax + found.rounding;
+  const warnings = [];
+  const subtotalOff = found.subtotal != null && items.length > 0 && Math.abs(itemsSum - subtotal) > 1;
+  if (!items.length) warnings.push('Tidak ada baris menu yang terbaca.');
+  if (subtotalOff) warnings.push(`Jumlah menu yang terbaca ${fmt(itemsSum)}, subtotal di struk ${fmt(subtotal)}.`);
+  if (found.total == null) warnings.push('TOTAL di struk tidak terbaca, jadi hasilnya tidak bisa dicocokkan.');
+  else if (Math.abs(computed - found.total) > 1) warnings.push(`Hitungan ${fmt(computed)}, TOTAL di struk ${fmt(found.total)}.`);
+
+  return {
+    items,
+    subtotal,
+    discount: found.discount,
+    service: found.service,
+    tax: found.tax,
+    rounding: found.rounding,
+    total: found.total,
+    servicePct,
+    taxPct,
+    taxBase,
+    matches: items.length > 0 && warnings.length === 0,
+    warnings,
+    guesses,
+  };
+}

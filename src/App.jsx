@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { computeSplit, whatsappText } from './lib/split';
 import { SAMPLE, decode, encode } from './lib/share';
+import { parseReceipt } from './lib/receipt';
 
 const REPO = 'https://github.com/KhadiAM/patungan';
 const AUTHOR = 'https://khadiam.netlify.app';
@@ -104,6 +105,131 @@ function CopySheet({ row, index, title }) {
   );
 }
 
+/* ---------- Isi dari foto struk ---------- */
+
+function ScanReceipt({ onApply, onUndo }) {
+  const [state, setState] = useState(null); // null | {busy} | {parsed, text, applied} | {error}
+  const fileRef = useRef(null);
+
+  const run = async (file) => {
+    setState({ busy: true, label: 'Menyiapkan foto', progress: 0 });
+    try {
+      const { readReceipt } = await import('./lib/ocr'); // Tesseract.js baru dimuat saat dipakai
+      const text = await readReceipt(file, (label, progress) => setState({ busy: true, label, progress }));
+      const parsed = parseReceipt(text);
+      const applied = parsed.items.length > 0;
+      if (applied) onApply(parsed);
+      setState({ parsed, text, applied });
+    } catch {
+      setState({ error: 'Foto tidak bisa dibaca. Coba foto ulang dengan cahaya yang cukup.' });
+    }
+  };
+
+  const pick = (
+    <>
+      <button
+        onClick={() => fileRef.current?.click()}
+        disabled={state?.busy}
+        className="border border-pen bg-paper px-3 py-1 font-semibold text-pen hover:bg-pen hover:text-white disabled:opacity-50"
+      >
+        {state ? 'Foto struk lain' : 'Isi dari foto struk'}
+      </button>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.[0]) run(e.target.files[0]);
+          e.target.value = '';
+        }}
+      />
+    </>
+  );
+
+  const p = state?.parsed;
+  return (
+    <section className="mt-6 border border-dashed border-rule px-3 py-3 text-sm" aria-live="polite">
+      {!state && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {pick}
+          <span className="text-soft">Menu, service, dan pajak terisi otomatis. Foto dibaca di browser ini, tidak diunggah.</span>
+        </div>
+      )}
+
+      {state?.busy && (
+        <div>
+          <p className="text-soft">
+            {state.label}… {Math.round((state.progress || 0) * 100)}%
+          </p>
+          <div className="mt-1 h-1 bg-rule/40">
+            <div className="h-full bg-pen" style={{ width: `${Math.round((state.progress || 0) * 100)}%` }} />
+          </div>
+        </div>
+      )}
+
+      {state?.error && (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-print">{state.error}</p>
+          {pick}
+        </div>
+      )}
+
+      {p && (
+        <div className="space-y-2">
+          {state.applied ? (
+            <p>
+              Terbaca <b>{p.items.length} menu</b>
+              {p.servicePct > 0 && `, service ${p.servicePct}%`}
+              {p.taxPct > 0 && `, pajak ${p.taxPct}%${p.taxBase === 'subtotal' ? ' dari harga saja' : ''}`}
+              {p.discount > 0 && `, diskon Rp${num(p.discount)}`}.{' '}
+              {p.matches ? (
+                <span className="text-pen">Cocok dengan TOTAL di struk, Rp{num(p.total)}.</span>
+              ) : (
+                <span className="text-print">Belum cocok dengan struk, periksa dulu barisnya.</span>
+              )}
+            </p>
+          ) : (
+            <p className="text-print">Tidak ada menu yang terbaca dari foto ini.</p>
+          )}
+          {!p.matches && p.warnings.length > 0 && (
+            <ul className="list-inside list-disc text-print">
+              {p.warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          )}
+          {p.guesses.map((g) => (
+            <p key={g} className="text-soft">
+              {g}
+            </p>
+          ))}
+          {p.rounding !== 0 && <p className="text-soft">Struk mencantumkan pembulatan Rp{num(p.rounding)}, yang tidak ikut dibagi.</p>}
+          {state.applied && <p className="text-soft">Sekarang tandai siapa makan apa di baris &ldquo;dimakan&rdquo;.</p>}
+          <details className="text-soft">
+            <summary className="cursor-pointer">Teks hasil OCR</summary>
+            <pre className="pen mt-1 max-h-60 overflow-auto whitespace-pre-wrap bg-white/60 p-2 text-xs">{state.text}</pre>
+          </details>
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            {pick}
+            {state.applied && (
+              <button
+                onClick={() => {
+                  onUndo();
+                  setState(null);
+                }}
+                className="text-print underline-offset-2 hover:underline"
+              >
+                Batalkan isi dari foto
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /* ---------- Aplikasi ---------- */
 
 export default function App() {
@@ -140,6 +266,18 @@ export default function App() {
       people: people.filter((p) => p.id !== id),
       items: items.map((it) => ({ ...it, eaters: it.eaters.filter((e) => e !== id) })),
     });
+
+  const before = useRef(null); // isi nota sebelum diisi dari foto, untuk dibatalkan
+  const applyReceipt = (r) =>
+    setSt((s) => {
+      before.current = s;
+      return {
+        ...s,
+        items: r.items.map((it) => ({ id: newId(), name: it.name, price: String(it.price), qty: String(it.qty), eaters: [] })),
+        opts: { ...s.opts, servicePct: r.servicePct, taxPct: r.taxPct, taxBase: r.taxBase, discount: { type: 'idr', value: r.discount } },
+      };
+    });
+  const undoReceipt = () => before.current && setSt(before.current);
 
   const toggleEater = (it, pid) =>
     setItem(it.id, { eaters: it.eaters.includes(pid) ? it.eaters.filter((x) => x !== pid) : [...it.eaters, pid] });
@@ -194,8 +332,10 @@ export default function App() {
             </div>
           </header>
 
+          <ScanReceipt onApply={applyReceipt} onUndo={undoReceipt} />
+
           {/* Tabel pesanan */}
-          <table className="ledger mt-6 w-full table-fixed">
+          <table className="ledger mt-4 w-full table-fixed">
             <thead>
               <tr>
                 <th className="w-12 sm:w-14">Bnyk</th>
@@ -295,7 +435,18 @@ export default function App() {
           {/* Biaya lain */}
           <div className="mt-6 grid gap-x-8 gap-y-3 sm:grid-cols-2">
             {percent('servicePct', 'Service')}
-            {percent('taxPct', 'Pajak (PB1)')}
+            <div>
+              {percent('taxPct', 'Pajak (PB1)')}
+              {Number(opts.servicePct) > 0 && Number(opts.taxPct) > 0 && (
+                <label className="mt-1 flex items-baseline gap-2 text-sm text-soft">
+                  dihitung dari
+                  <select value={opts.taxBase ?? 'service'} onChange={(e) => setOpt({ taxBase: e.target.value })} className="bg-transparent text-pen outline-none">
+                    <option value="service">harga + service</option>
+                    <option value="subtotal">harga saja</option>
+                  </select>
+                </label>
+              )}
+            </div>
             <label className="flex items-baseline gap-2">
               <span className="shrink-0 whitespace-nowrap text-print">Ongkir Rp</span>
               <input

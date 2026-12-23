@@ -9,7 +9,7 @@ export const SAMPLE = {
     { name: 'Pizza besar', price: 120000, qty: 1, eaters: [0, 1, 2, 3] },
     { name: 'Es teh', price: 8000, qty: 4, eaters: [0, 1, 2, 3] },
   ],
-  opts: { servicePct: 5, taxPct: 10, discount: { type: 'idr', value: 0 }, shipping: 0, rounding: 1 },
+  opts: { servicePct: 5, taxPct: 10, taxBase: 'service', discount: { type: 'idr', value: 0 }, shipping: 0, rounding: 1 },
 };
 
 export function encode(state) {

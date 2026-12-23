@@ -91,3 +91,16 @@ describe('teks', () => {
     expect(text).toContain('service 5%, pajak 10%');
   });
 });
+
+describe('dasar pajak', () => {
+  it('bisa menghitung pajak dari harga saja, tanpa service', () => {
+    const r = computeSplit(people.slice(0, 1), [{ name: 'Kopi', price: 100000, qty: 1, eaters: ['a'] }], {
+      servicePct: 5,
+      taxPct: 10,
+      taxBase: 'subtotal',
+    });
+    // 100.000 + 5.000 service + 10% x 100.000 = 115.000
+    expect(r.tax).toBe(10000);
+    expect(r.total).toBe(115000);
+  });
+});
