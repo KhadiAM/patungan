@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { computeSplit, whatsappText } from './lib/split';
 import { SAMPLE, decode, encode } from './lib/share';
-import { parseReceipt } from './lib/receipt';
+import { parseReceipt, scoreParse } from './lib/receipt';
 
 const REPO = 'https://github.com/KhadiAM/patungan';
 const AUTHOR = 'https://khadiam.netlify.app';
@@ -105,7 +105,7 @@ function CopySheet({ row, index, title }) {
   );
 }
 
-/* ---------- Isi dari foto struk ---------- */
+/* ---------- Isi dari foto atau PDF struk ---------- */
 
 function ScanReceipt({ onApply, onUndo }) {
   const [state, setState] = useState(null); // null | {busy} | {parsed, text, applied} | {error}
@@ -115,13 +115,17 @@ function ScanReceipt({ onApply, onUndo }) {
     setState({ busy: true, label: 'Menyiapkan foto', progress: 0 });
     try {
       const { readReceipt } = await import('./lib/ocr'); // Tesseract.js baru dimuat saat dipakai
-      const text = await readReceipt(file, (label, progress) => setState({ busy: true, label, progress }));
+      const { text, source, attempts } = await readReceipt(
+        file,
+        (label, progress) => setState({ busy: true, label, progress }),
+        (t) => scoreParse(parseReceipt(t)),
+      );
       const parsed = parseReceipt(text);
       const applied = parsed.items.length > 0;
       if (applied) onApply(parsed);
-      setState({ parsed, text, applied });
+      setState({ parsed, text, source, attempts, applied });
     } catch {
-      setState({ error: 'Foto tidak bisa dibaca. Coba foto ulang dengan cahaya yang cukup.' });
+      setState({ error: 'Struk tidak bisa dibaca. Kalau foto, coba foto ulang dengan cahaya yang cukup dan latar polos.' });
     }
   };
 
@@ -132,12 +136,12 @@ function ScanReceipt({ onApply, onUndo }) {
         disabled={state?.busy}
         className="border border-pen bg-paper px-3 py-1 font-semibold text-pen hover:bg-pen hover:text-white disabled:opacity-50"
       >
-        {state ? 'Foto struk lain' : 'Isi dari foto struk'}
+        {state ? 'Struk lain' : 'Isi dari struk (foto/PDF)'}
       </button>
       <input
         ref={fileRef}
         type="file"
-        accept="image/*"
+        accept="image/*,application/pdf,.pdf"
         className="hidden"
         onChange={(e) => {
           if (e.target.files?.[0]) run(e.target.files[0]);
@@ -153,7 +157,7 @@ function ScanReceipt({ onApply, onUndo }) {
       {!state && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           {pick}
-          <span className="text-soft">Menu, service, dan pajak terisi otomatis. Foto dibaca di browser ini, tidak diunggah.</span>
+          <span className="text-soft">Menu, service, dan pajak terisi otomatis. Struk dibaca di browser ini, tidak diunggah.</span>
         </div>
       )}
 
@@ -190,7 +194,7 @@ function ScanReceipt({ onApply, onUndo }) {
               )}
             </p>
           ) : (
-            <p className="text-print">Tidak ada menu yang terbaca dari foto ini.</p>
+            <p className="text-print">Tidak ada menu yang terbaca dari struk ini.</p>
           )}
           {!p.matches && p.warnings.length > 0 && (
             <ul className="list-inside list-disc text-print">
@@ -205,9 +209,12 @@ function ScanReceipt({ onApply, onUndo }) {
             </p>
           ))}
           {p.rounding !== 0 && <p className="text-soft">Struk mencantumkan pembulatan Rp{num(p.rounding)}, yang tidak ikut dibagi.</p>}
+          {state.source === 'pdf' && <p className="text-soft">Teks diambil langsung dari PDF, tanpa OCR.</p>}
+          {state.source === 'pdf-ocr' && <p className="text-soft">PDF ini hasil scan tanpa teks, jadi dibaca dengan OCR.</p>}
+          {state.attempts > 1 && <p className="text-soft">Struk dibaca {state.attempts} kali dengan pengaturan berbeda; yang ditampilkan hasil terbaik.</p>}
           {state.applied && <p className="text-soft">Sekarang tandai siapa makan apa di baris &ldquo;dimakan&rdquo;.</p>}
           <details className="text-soft">
-            <summary className="cursor-pointer">Teks hasil OCR</summary>
+            <summary className="cursor-pointer">{state.source === 'pdf' ? 'Teks dari PDF' : 'Teks hasil OCR'}</summary>
             <pre className="pen mt-1 max-h-60 overflow-auto whitespace-pre-wrap bg-white/60 p-2 text-xs">{state.text}</pre>
           </details>
           <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -220,7 +227,7 @@ function ScanReceipt({ onApply, onUndo }) {
                 }}
                 className="text-print underline-offset-2 hover:underline"
               >
-                Batalkan isi dari foto
+                Batalkan isi dari struk
               </button>
             )}
           </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseReceipt } from './receipt';
+import { parseReceipt, scoreParse } from './receipt';
 import { computeSplit } from './split';
 
 // Teks di bawah ditulis meniru keluaran OCR dari struk thermal: spasi tidak rapi,
@@ -147,5 +147,86 @@ describe('parseReceipt', () => {
     expect(r.items).toEqual([]);
     expect(r.matches).toBe(false);
     expect(r.warnings.length).toBeGreaterThan(0);
+  });
+});
+
+// Keluaran OCR asli dari foto struk minimarket (difoto di atas karpet, dipotong ke kertasnya).
+// Demi privasi, alamat toko, tanggal, dan nama kasir diganti; baris kartu debit dan nomor
+// transaksi di bawahnya tidak disertakan. Baris menu dan nominalnya apa adanya dari OCR.
+const MINIMARKET = `
+VAUoRA Aa cimacaro Bius
+   Sae PT EA Bl ndomarei
+TOKO CONTOH
+JL CONTOH 1 BLOK A1, KEL CONTOH
+KEC CONTOH, KAB CONTOH, 40000
+01.01.24-12:00/3.0.16/ABCD 1000000/KASIR/01
+PIATTOS SAPI PNG 68G 2 11200 — 22,400
+— MR.BREAD TAWAR KUPAS 1 16500 16,500
+INDOMI AYAM BNNG 69G 6 3100 — 18,600
+GERY MLKS SLT COK100 1 8800 8,800
+VC GARUDAFOOD PU : (1,900)
+SLAI O'LAI STRW 1286 1 8200 8.200
+IDM KTG PLSTK 1W. SDGs Lanus EU Ga.  200
+VC PIATTOS SAPI PNG 68G/PT UR : (8,200)
+VC INDOMIE KUAH/INDOFOOD CBP :  (1,600)
+HARGA JUAL : 63,000   -
+      ANDA HEMAT    A00
+`;
+
+describe('struk minimarket', () => {
+  it('membaca kolom qty dan harga satuan, lalu memotong voucher dari menunya', () => {
+    const r = parseReceipt(MINIMARKET);
+    expect(r.items).toEqual([
+      { name: 'PIATTOS SAPI PNG 68G', qty: 2, price: 7100 }, // 22.400 - voucher 8.200
+      { name: 'MR.BREAD TAWAR KUPAS', qty: 1, price: 16500 },
+      { name: 'INDOMI AYAM BNNG 69G (6x)', qty: 1, price: 17000 }, // 18.600 - 1.600, tidak habis dibagi 6
+      { name: 'GERY MLKS SLT COK100', qty: 1, price: 6900 }, // 8.800 - voucher Garudafood 1.900
+      { name: "SLAI O'LAI STRW 1286", qty: 1, price: 8200 },
+      { name: 'IDM KTG PLSTK 1W. SDGs Lanus EU Ga', qty: 1, price: 200 },
+    ]);
+    expect(r).toMatchObject({ subtotal: 63000, total: 63000, taxPct: 0, servicePct: 0, matches: true });
+  });
+
+  it('tidak menambahkan PPN yang sudah termasuk harga', () => {
+    const r = parseReceipt(`
+      ROTI TAWAR 1 16500 16,500
+      HARGA JUAL : 16,500
+      TOTAL : 16,500
+      PPN : DPP= 14,865 PPN= 1,635
+    `);
+    expect(r).toMatchObject({ taxPct: 0, total: 16500, matches: true });
+  });
+
+  it('membaca "(8,200)" yang terbaca "18,200)" sebagai voucher', () => {
+    const r = parseReceipt(`
+      PIATTOS SAPI PNG 68G 2 11200 22,400
+      VC PIATTOS SAPI PNG 68G/PT URC : 18,200)
+      HARGA JUAL : 14,200
+    `);
+    expect(r.items).toEqual([{ name: 'PIATTOS SAPI PNG 68G', qty: 2, price: 7100 }]);
+    expect(r.matches).toBe(true);
+  });
+});
+
+describe('salah baca angka di kolom', () => {
+  it('membaca "1120C" sebagai 11200', () => {
+    const r = parseReceipt(`
+      PIATTOS SAPI PNG 68G 2 1120C    22,400
+      MR.BREAD TAWAR KUPAS 1 1650C    16,500
+      HARGA JUAL : 38,900
+    `);
+    expect(r.items.map((it) => [it.name, it.qty, it.price])).toEqual([
+      ['PIATTOS SAPI PNG 68G', 2, 11200],
+      ['MR.BREAD TAWAR KUPAS', 1, 16500],
+    ]);
+    expect(r.matches).toBe(true);
+  });
+});
+
+describe('scoreParse', () => {
+  it('hasil yang cocok dengan TOTAL selalu dipilih', () => {
+    const cocok = parseReceipt(BASIC);
+    const kurang = parseReceipt(BASIC.replace('TOTAL                   301.455', ''));
+    expect(scoreParse(cocok)).toBeGreaterThan(scoreParse(kurang));
   });
 });

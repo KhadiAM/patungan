@@ -12,8 +12,8 @@ dan jumlah yang dibayar semua orang selalu sama dengan total struk.
 
 - Daftar orang dan pesanan. Setiap menu bisa dimakan satu orang atau dibagi
   beberapa orang.
-- Isi dari foto struk: menu, harga, service, pajak, dan diskon terisi otomatis
-  lewat OCR di browser. Foto tidak diunggah ke server mana pun.
+- Isi dari struk, berupa foto atau PDF: menu, harga, voucher, service, pajak, dan
+  diskon terisi otomatis. Struk dibaca di browser dan tidak diunggah ke mana pun.
 - Service, pajak (PB1), ongkir, dan diskon dalam rupiah atau persen. Pajak bisa
   dihitung dari harga + service atau dari harga saja, mengikuti struknya.
 - Rincian per orang: pesanan, diskon, service, pajak, dan ongkir.
@@ -45,34 +45,56 @@ itu dipakai **metode sisa terbesar**: semua dibulatkan ke bawah dulu, lalu sisa
 rupiahnya diberikan satu per satu ke orang dengan pecahan terbesar. Hasilnya,
 jumlah semua orang selalu sama persis dengan total struk.
 
-## Membaca foto struk
+## Membaca struk dari foto atau PDF
 
-OCR-nya memakai [Tesseract.js](https://github.com/naptha/tesseract.js) dengan
-model bahasa Indonesia, berjalan di browser dan baru dimuat saat tombolnya
-dipakai. OCR hanya menghasilkan teks mentah. Teks itu dipilah oleh
-[`src/lib/receipt.js`](src/lib/receipt.js):
+Semua dibaca di browser; foto dan PDF tidak diunggah ke server mana pun.
 
-1. Baris yang diakhiri nominal dianggap menu sampai bertemu Subtotal. Jumlah
-   porsi dibaca dari bentuk `2 Nasi goreng`, `Es teh x4`, `2 @32.000`, atau
-   `3 x 18.000` di baris bawahnya.
-2. Service, pajak (PB1/PPN), diskon, dan pembulatan dikenali dari kata kuncinya.
-   Baris kepala struk (telepon, NPWP, meja, kasir) dan baris pembayaran (tunai,
-   kembali, QRIS) diabaikan.
-3. Persen service dan pajak dihitung dari **nominalnya**, bukan dari tulisan
-   "10%". Saat diuji, OCR membaca `PB1 10%` sebagai `PB1 18x`, jadi tulisan
-   persennya tidak bisa dipercaya.
-4. Hasilnya dicocokkan ke TOTAL yang tercetak. Kalau belum cocok, dicoba
+**PDF** (struk digital, e-receipt): teksnya diambil langsung dengan
+[pdf.js](https://github.com/mozilla/pdf.js), tanpa OCR, jadi tidak ada salah baca.
+Kalau PDF-nya hasil scan tanpa teks, halamannya digambar lalu dibaca seperti foto.
+
+**Foto**: dibaca dengan [Tesseract.js](https://github.com/naptha/tesseract.js)
+(model bahasa Indonesia). Sebelum OCR, fotonya diolah dulu
+([`src/lib/ocr.js`](src/lib/ocr.js)):
+
+1. Dipotong ke kertasnya ([`paper.js`](src/lib/paper.js)). Foto dibagi jadi blok
+   kecil; blok kertas itu terang dan rata, latar seperti karpet berbintik. Tanpa
+   langkah ini, tekstur karpet terbaca sebagai teks sampah.
+2. Diperbesar, lalu dijadikan hitam-putih dengan ambang adaptif
+   ([`binarize.js`](src/lib/binarize.js), metode Bradley-Roth): tiap piksel
+   dibandingkan dengan sekitarnya, jadi bagian struk yang kena bayangan tetap
+   terbaca.
+3. Kalau hasilnya belum cocok dengan TOTAL, foto dibaca ulang dengan pengaturan
+   lain (sampai 4 kali) dan yang dipakai hasil terbaik. Tiap percobaan OCR bisa
+   kehilangan baris yang berbeda.
+
+Teks hasilnya dipilah oleh [`src/lib/receipt.js`](src/lib/receipt.js):
+
+1. Baris yang diakhiri nominal dianggap menu sampai bertemu Subtotal/Harga Jual.
+   Jumlah porsi dibaca dari bentuk `2 Nasi goreng`, `Es teh x4`, `2 @32.000`,
+   `3 x 18.000` di baris bawahnya, atau kolom minimarket
+   `PIATTOS SAPI PNG 68G  2  11200  22,400`.
+2. Nominal dalam kurung di antara menu, misalnya `VC PIATTOS ... (8,200)`, adalah
+   voucher. Voucher dipotong dari menu yang namanya paling mirip, supaya
+   potongannya dinikmati orang yang memakan menu itu.
+3. Service, pajak (PB1/PPN), diskon, dan pembulatan dikenali dari kata kuncinya.
+   Baris `PPN : DPP= ... PPN= ...` di struk minimarket hanya keterangan bahwa
+   pajak sudah termasuk harga, jadi tidak ditambahkan. Kepala struk (alamat,
+   telepon, NPWP, kasir) dan baris pembayaran (tunai, debit, kembali) diabaikan.
+4. Persen service dan pajak dihitung dari **nominalnya**, bukan dari tulisan
+   "10%". Saat diuji, OCR membaca `PB1 10%` sebagai `PB1 18x`.
+5. Hasilnya dicocokkan ke TOTAL yang tercetak. Kalau belum cocok, dicoba
    perbaikan untuk salah baca yang umum: label pajak yang rusak (`PSI 105`),
-   digit yang meleset (`13.059` untuk service 5% dari 261.000), atau subtotal
-   yang salah baca. Perbaikan hanya dipakai kalau hasilnya persis sama dengan
-   TOTAL, dan selalu ditampilkan ke pengguna. Kalau tetap tidak cocok, muncul
-   peringatan.
+   digit yang meleset (`13.059` untuk service 5% dari 261.000), subtotal yang
+   salah baca, atau baris menu murah yang rusak tapi nominalnya pas menutup
+   selisih. Perbaikan hanya dipakai kalau hasilnya persis sama dengan TOTAL, dan
+   selalu ditampilkan ke pengguna. Kalau tetap tidak cocok, muncul peringatan.
 
 Siapa makan apa tetap ditandai sendiri, karena itu tidak tertulis di struk.
 
-[`docs/contoh-struk.jpg`](docs/contoh-struk.jpg) adalah foto struk buatan (bukan
-struk asli) yang sengaja dibuat buram dan miring, dipakai untuk menguji alur ini.
-Contoh-contoh teks OCR di unit test diambil dari hasil baca foto tersebut.
+Bahan uji: [`docs/contoh-struk.jpg`](docs/contoh-struk.jpg) adalah foto struk
+buatan yang sengaja dibuat buram dan miring. Unit test juga memakai teks OCR dari
+foto struk minimarket asli (alamat, tanggal, dan nama kasir sudah diganti).
 
 ## Menjalankan
 
@@ -88,7 +110,7 @@ GitHub Pages lewat [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
 
 ## Teknologi
 
-React 19, Vite, Tailwind CSS, Vitest, Tesseract.js. Tampilannya meniru nota kontan rangkap
+React 19, Vite, Tailwind CSS, Vitest, Tesseract.js, pdf.js. Tampilannya meniru nota kontan rangkap
 yang biasa dibeli di toko alat tulis: tiap orang mendapat satu lembar dengan
 warna kertas rangkapnya sendiri. Font: Zilla Slab untuk cetakan nota dan Courier
 Prime untuk isian.
