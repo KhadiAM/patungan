@@ -9,8 +9,8 @@
 // Kalau tetap belum cocok tanpa perbaikan, semua angka dibaca ulang satu per satu
 // dengan OCR khusus digit. Bacaan kedua itu ditulis di samping angkanya ("3,500⟦9,900⟧"),
 // dan receipt.js memilih bacaan yang membuat struknya konsisten.
-// Nama menu tidak bisa dicek silang seperti angka, jadi tiap nama dibaca ulang di tiga
-// ukuran dan dipakai suara terbanyak per kata ("GAD" sekali, "GAO" dua kali -> GAO).
+// Nama menu tidak bisa dicek silang seperti angka, jadi tiap nama dibaca ulang beberapa
+// kali dan dipakai suara terbanyak per kata ("GAD" sekali, "GAO" dua kali -> GAO).
 import { binarize } from './binarize';
 import { findPaper } from './paper';
 import { linesFromParts } from './pdfText';
@@ -118,8 +118,8 @@ async function ocrBest(pages, onProgress, judge) {
       if (score >= GOOD) break;
     }
     const { read } = best;
-    const names = await rereadNames(worker, pages, crops, read, (i, n) => {
-      label = `Membaca ulang nama menu (${i}/${n})`;
+    const names = await rereadNames(worker, pages, crops, read, (i) => {
+      label = `Membaca ulang nama menu (${i})`;
     });
     if (names.size) {
       const text = compose(read, names);
@@ -243,33 +243,45 @@ function nameWords(line) {
 }
 
 /**
- * Membaca ulang nama tiap menu di tiga ukuran gambar, lalu memilih per kata bacaan yang
- * muncul paling sering. Bacaan pertama hanya diganti kalau ada bacaan lain yang muncul
- * minimal dua kali dan lebih sering daripada bacaan pertama.
+ * Membaca ulang nama tiap menu, lalu memilih per kata bacaan yang muncul paling sering.
+ * Tiga bacaan pertama di tiga ukuran gambar. Baris yang bacaannya masih berbeda-beda
+ * dibaca lagi dengan olahan hitam-putih (sampai 6 bacaan); baris yang sudah sepakat tidak.
+ * Bacaan pertama hanya diganti kalau ada bacaan lain yang lebih sering, minimal dua kali.
  * Hasil: Map kata -> teks pengganti.
  */
 async function rereadNames(worker, pages, crops, read, onStep) {
-  const WIDTHS = [1250, 1700, 2200];
+  const ROUNDS = [
+    { width: 1250, adaptive: false },
+    { width: 1700, adaptive: false },
+    { width: 2200, adaptive: false },
+    { width: 1700, adaptive: true },
+    { width: 2200, adaptive: true },
+    { width: 1450, adaptive: false },
+  ];
+  const FIRST = 3;
   const rows = read.map((r) => r.lines.map(nameWords).filter(Boolean));
-  const total = rows.reduce((s, r) => s + r.length, 0) * WIDTHS.length;
-  const votes = new Map(); // baris -> daftar bacaan (array kata)
+  const votes = new Map(rows.flat().map((words) => [words, []])); // baris -> bacaan (array kata)
+  // Sepakat: setiap bacaan yang utuh sama dengan bacaan pertama.
+  const settled = (words) => votes.get(words).every((r) => r.every((t, i) => t === words[i].text));
   let done = 0;
   await worker.setParameters({ tessedit_pageseg_mode: '7' });
   try {
-    for (let n = 0; n < pages.length; n++) {
-      for (const width of WIDTHS) {
-        const gray = render(pages[n].source, crops[n], { width, adaptive: false });
-        const k = gray.width / read[n].width;
-        for (const words of rows[n]) {
-          onStep(++done, total);
+    for (const [round, setting] of ROUNDS.entries()) {
+      for (let n = 0; n < pages.length; n++) {
+        const todo = round < FIRST ? rows[n] : rows[n].filter((words) => !settled(words));
+        if (!todo.length) continue;
+        const img = render(pages[n].source, crops[n], setting);
+        const k = img.width / read[n].width;
+        for (const words of todo) {
+          onStep(++done);
           const box = {
             x0: Math.min(...words.map((w) => w.bbox.x0)),
             y0: Math.min(...words.map((w) => w.bbox.y0)),
             x1: Math.max(...words.map((w) => w.bbox.x1)),
             y1: Math.max(...words.map((w) => w.bbox.y1)),
           };
-          const tokens = (await worker.recognize(cut(gray, box, k))).data.text.trim().split(/\s+/);
-          if (tokens.length === words.length) votes.set(words, [...(votes.get(words) ?? []), tokens]);
+          const tokens = (await worker.recognize(cut(img, box, k))).data.text.trim().split(/\s+/);
+          if (tokens.length === words.length) votes.get(words).push(tokens);
         }
       }
     }

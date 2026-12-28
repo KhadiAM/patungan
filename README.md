@@ -74,7 +74,8 @@ Kalau PDF-nya hasil scan tanpa teks, halamannya digambar lalu dibaca seperti fot
    buruk, misalnya `49,995` jadi `493,995`), tapi jadi pilihan untuk langkah
    pencocokan di bawah.
 5. Nama menu tidak bisa dicek silang seperti angka, jadi tiap nama dipotong dan
-   dibaca ulang di tiga ukuran. Per kata dipakai bacaan yang paling sering muncul:
+   dibaca ulang di tiga ukuran; baris yang bacaannya masih berbeda dibaca lagi
+   dengan olahan lain, sampai 6 kali. Per kata dipakai bacaan yang paling sering muncul:
    `GAD Z1 DF` (sekali) kalah dari `GAO Z1 DF` (dua kali). Sisa salah baca yang
    polanya jelas dibetulkan di `receipt.js`: satu digit di kata kapital pendek
    (`Z1` jadi `ZI`), dan `£` di awal kata (`£s Teh` jadi `Es Teh`).
