@@ -31,6 +31,8 @@ export function decode(hash) {
         price: Number(it.price) || 0,
         qty: Number(it.qty) || 0,
         eaters: (it.eaters ?? []).filter((i) => Number.isInteger(i)),
+        // Porsi per orang, sejajar dengan eaters. Tidak ada berarti dibagi rata.
+        ...(Array.isArray(it.counts) ? { counts: it.counts.map((n) => Math.max(0, Math.min(99, Number(n) || 0))) } : {}),
       })),
       opts: { ...SAMPLE.opts, ...d.opts },
     };

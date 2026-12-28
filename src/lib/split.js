@@ -2,7 +2,8 @@
  * Menghitung patungan.
  *
  * Urutan perhitungan, mengikuti struk restoran di Indonesia:
- * 1. Harga tiap menu dibagi rata ke orang yang ikut memakannya.
+ * 1. Harga tiap menu dibagi ke orang yang ikut memakannya: rata, atau menurut porsi
+ *    kalau ditandai (misalnya 5 nasi goreng: Andi 2 porsi, Budi 3 porsi).
  * 2. Diskon dibagi proporsional terhadap porsi masing-masing.
  * 3. Service dihitung dari harga setelah diskon.
  * 4. Pajak (PB1) dihitung dari harga setelah diskon + service. Sebagian tempat
@@ -18,7 +19,9 @@ export function computeSplit(people, items, opts = {}) {
 
   const ids = people.map((p) => p.id);
   const base = Object.fromEntries(ids.map((id) => [id, 0]));
+  const lines = Object.fromEntries(ids.map((id) => [id, []])); // rincian menu tiap orang
   const unassigned = [];
+  const portions = []; // menu yang jumlah porsi ditandainya tidak sama dengan jumlah pesanan
 
   for (const it of items) {
     const line = Math.max(0, Number(it.price) || 0) * Math.max(0, Number(it.qty) || 0);
@@ -29,7 +32,18 @@ export function computeSplit(people, items, opts = {}) {
       unassigned.push(it.name || 'Tanpa nama');
       eaters = ids;
     }
-    for (const id of eaters) base[id] += line / eaters.length;
+    // Bobot tiap orang = porsi yang ditandai (bawaan 1). Dibagi menurut perbandingan,
+    // jadi totalnya tetap sama dengan harga baris walau porsinya belum lengkap ditandai.
+    let weights = eaters.map((id) => Math.max(0, Number(it.counts?.[id] ?? 1) || 0));
+    if (weights.every((w) => w === 0)) weights = eaters.map(() => 1);
+    const sum = weights.reduce((s, w) => s + w, 0);
+    const qty = Math.max(0, Number(it.qty) || 0);
+    if (qty > 1 && sum !== qty && (it.eaters ?? []).length) portions.push({ name: it.name || 'Tanpa nama', marked: sum, qty });
+    for (const [k, id] of eaters.entries()) {
+      const part = (line * weights[k]) / sum;
+      base[id] += part;
+      lines[id].push({ name: it.name || 'Tanpa nama', portions: it.counts?.[id] ?? null, sharedBy: eaters.length, amount: part });
+    }
   }
 
   const subtotal = ids.reduce((s, id) => s + base[id], 0);
@@ -45,7 +59,7 @@ export function computeSplit(people, items, opts = {}) {
     const service = (afterDisc * (Number(servicePct) || 0)) / 100;
     const tax = ((afterDisc + (taxBase === 'subtotal' ? 0 : service)) * (Number(taxPct) || 0)) / 100;
     const exact = afterDisc + service + tax + shipEach;
-    return { id: p.id, name: p.name, base: base[p.id], discount: disc, service, tax, shipping: shipEach, exact };
+    return { id: p.id, name: p.name, base: base[p.id], lines: lines[p.id], discount: disc, service, tax, shipping: shipEach, exact };
   });
 
   const exactTotal = rows.reduce((s, r) => s + r.exact, 0);
@@ -82,6 +96,7 @@ export function computeSplit(people, items, opts = {}) {
     paid,
     surplus: paid - total,
     unassigned,
+    portions,
   };
 }
 

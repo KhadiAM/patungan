@@ -18,6 +18,7 @@ function fromStored(s) {
     price: String(it.price || ''),
     qty: String(it.qty || ''),
     eaters: it.eaters.map((i) => people[i]?.id).filter(Boolean),
+    counts: Object.fromEntries((it.counts ?? []).map((n, k) => [people[it.eaters[k]]?.id, n]).filter(([id, n]) => id && n > 0)),
   }));
   return { title: s.title, people, items, opts: s.opts };
 }
@@ -32,6 +33,9 @@ function toStored(st) {
       price: Number(it.price) || 0,
       qty: Number(it.qty) || 0,
       eaters: it.eaters.map((id) => index[id]).filter((i) => i !== undefined),
+      ...(Object.keys(it.counts ?? {}).length
+        ? { counts: it.eaters.filter((id) => index[id] !== undefined).map((id) => it.counts[id] ?? 1) }
+        : {}),
     })),
     opts: st.opts,
   };
@@ -90,6 +94,19 @@ function CopySheet({ row, index, title }) {
         <span className="truncate pl-3 normal-case tracking-normal">{title}</span>
       </p>
       <p className="mt-1 text-xl font-bold">{row.name || 'Tanpa nama'}</p>
+      {row.lines.length > 0 && (
+        <ul className="mt-2 space-y-0.5 border-t border-dashed border-black/20 pt-2 text-xs text-soft">
+          {row.lines.map((l, k) => (
+            <li key={k} className="flex justify-between gap-3">
+              <span className="min-w-0 truncate">
+                {l.name}
+                {l.portions ? ` ×${l.portions}` : l.sharedBy > 1 ? ` (bagi ${l.sharedBy})` : ''}
+              </span>
+              <span className="pen shrink-0">{num(l.amount)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="mt-2 space-y-0.5 border-t border-dashed border-black/20 pt-2">
         <Row label="Pesanan" value={num(row.base)} />
         {Math.round(row.discount) > 0 && <Row label="Diskon" value={`-${num(row.discount)}`} />}
@@ -278,7 +295,11 @@ export default function App() {
   const removePerson = (id) =>
     set({
       people: people.filter((p) => p.id !== id),
-      items: items.map((it) => ({ ...it, eaters: it.eaters.filter((e) => e !== id) })),
+      items: items.map((it) => {
+        const counts = { ...it.counts };
+        delete counts[id];
+        return { ...it, eaters: it.eaters.filter((e) => e !== id), counts };
+      }),
     });
 
   const before = useRef(null); // isi nota sebelum diisi dari foto, untuk dibatalkan
@@ -287,14 +308,30 @@ export default function App() {
       before.current = s;
       return {
         ...s,
-        items: r.items.map((it) => ({ id: newId(), name: it.name, price: String(it.price), qty: String(it.qty), eaters: [] })),
+        items: r.items.map((it) => ({ id: newId(), name: it.name, price: String(it.price), qty: String(it.qty), eaters: [], counts: {} })),
         opts: { ...s.opts, servicePct: r.servicePct, taxPct: r.taxPct, taxBase: r.taxBase, discount: { type: 'idr', value: r.discount } },
       };
     });
   const undoReceipt = () => before.current && setSt(before.current);
 
-  const toggleEater = (it, pid) =>
-    setItem(it.id, { eaters: it.eaters.includes(pid) ? it.eaters.filter((x) => x !== pid) : [...it.eaters, pid] });
+  const toggleEater = (it, pid) => {
+    const counts = { ...it.counts };
+    delete counts[pid];
+    setItem(it.id, { eaters: it.eaters.includes(pid) ? it.eaters.filter((x) => x !== pid) : [...it.eaters, pid], counts });
+  };
+  // Menu lebih dari 1 porsi: tiap ketukan menambah 1 porsi untuk orang itu.
+  const addPortion = (it, pid) => {
+    const qty = Math.max(Number(it.qty) || 0, 1);
+    if (!it.eaters.includes(pid)) return setItem(it.id, { eaters: [...it.eaters, pid], counts: { ...it.counts, [pid]: 1 } });
+    setItem(it.id, { counts: { ...it.counts, [pid]: Math.min((it.counts?.[pid] ?? 1) + 1, qty) } });
+  };
+  const removePortion = (it, pid) => {
+    const n = (it.counts?.[pid] ?? 1) - 1;
+    const counts = { ...it.counts };
+    if (n > 0) return setItem(it.id, { counts: { ...counts, [pid]: n } });
+    delete counts[pid];
+    setItem(it.id, { eaters: it.eaters.filter((x) => x !== pid), counts });
+  };
 
   const today = new Date().toLocaleDateString('id-ID');
 
@@ -401,6 +438,29 @@ export default function App() {
                       <span className="text-print">dimakan:</span>
                       {people.map((p, i) => {
                         const on = it.eaters.includes(p.id);
+                        const many = (Number(it.qty) || 0) > 1;
+                        if (many)
+                          return (
+                            <span
+                              key={p.id}
+                              className={`pen inline-flex items-stretch border ${on ? 'border-black/30' : 'border-dashed border-black/20'}`}
+                              style={{ background: on ? sheetOf(i) : 'transparent' }}
+                            >
+                              <button
+                                onClick={() => addPortion(it, p.id)}
+                                aria-label={`Tambah porsi ${it.name} untuk ${p.name}`}
+                                className={`px-1.5 ${on ? '' : '!text-soft line-through decoration-black/30'}`}
+                              >
+                                {p.name}
+                                {on && ` ×${it.counts?.[p.id] ?? 1}`}
+                              </button>
+                              {on && (
+                                <button onClick={() => removePortion(it, p.id)} aria-label={`Kurangi porsi ${it.name} untuk ${p.name}`} className="border-l border-black/20 px-1 text-soft hover:text-print">
+                                  −
+                                </button>
+                              )}
+                            </span>
+                          );
                         return (
                           <button
                             key={p.id}
@@ -414,10 +474,22 @@ export default function App() {
                           </button>
                         );
                       })}
-                      <button onClick={() => setItem(it.id, { eaters: people.map((p) => p.id) })} className="text-soft underline-offset-2 hover:text-print hover:underline">
+                      <button onClick={() => setItem(it.id, { eaters: people.map((p) => p.id), counts: {} })} className="text-soft underline-offset-2 hover:text-print hover:underline">
                         semua
                       </button>
                     </div>
+                    {(() => {
+                      const q = Number(it.qty) || 0;
+                      if (q <= 1 || !it.eaters.length) return null;
+                      const marked = it.eaters.reduce((s, id) => s + (it.counts?.[id] ?? 1), 0);
+                      if (marked === q) return null;
+                      return (
+                        <p className="mt-1 text-xs text-soft">
+                          {marked < q ? `${marked} dari ${q} porsi ditandai.` : `Ditandai ${marked} porsi, padahal pesanannya ${q}.`} Ketuk nama untuk menambah porsi, − untuk mengurangi.
+                          Sementara harganya dibagi menurut perbandingan porsi yang ditandai.
+                        </p>
+                      );
+                    })()}
                   </td>
                 </tr>
               </tbody>

@@ -104,3 +104,27 @@ describe('dasar pajak', () => {
     expect(r.total).toBe(115000);
   });
 });
+
+describe('porsi per orang', () => {
+  const nasi = { name: 'Nasi goreng', price: 20000, qty: 5, eaters: ['a', 'b'] };
+
+  it('tanpa porsi ditandai, dibagi rata ke yang ikut makan', () => {
+    const r = computeSplit(people, [nasi]);
+    expect(r.rows.map((x) => x.pay)).toEqual([50000, 50000, 0]);
+  });
+
+  it('dibagi menurut porsi: Andi 2, Budi 3', () => {
+    const r = computeSplit(people, [{ ...nasi, counts: { a: 2, b: 3 } }]);
+    expect(r.rows.map((x) => x.pay)).toEqual([40000, 60000, 0]);
+    expect(r.rows[0].lines).toEqual([{ name: 'Nasi goreng', portions: 2, sharedBy: 2, amount: 40000 }]);
+    expect(r.portions).toEqual([]);
+  });
+
+  it('porsi yang belum lengkap ditandai tetap dibagi menurut perbandingan dan dilaporkan', () => {
+    const r = computeSplit(people, [{ ...nasi, counts: { a: 1, b: 3 } }]);
+    // 4 dari 5 porsi ditandai: Andi 1/4, Budi 3/4 dari 100.000
+    expect(r.rows.map((x) => x.pay)).toEqual([25000, 75000, 0]);
+    expect(r.total).toBe(100000);
+    expect(r.portions).toEqual([{ name: 'Nasi goreng', marked: 4, qty: 5 }]);
+  });
+});
