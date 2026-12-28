@@ -230,3 +230,110 @@ describe('scoreParse', () => {
     expect(scoreParse(cocok)).toBeGreaterThan(scoreParse(kurang));
   });
 });
+
+// Struk restoran dengan jumlah dan harga satuan di baris atas nama menu ("5 @ 9,999").
+// Nama tempat, alamat, telepon, dan kasir diganti.
+const GUEST_CHECK = `
+RESTO CONTOH
+JL CONTOH NO. 1
+021-12345678
+Guest Check
+Table: 25 Check: 00070
+Cover : 2
+Open Time : 24/7/24 17:16
+Print By : KASIR
+25(1)
+5 @ 9,999
+GAO ZI DF 49,995
+2 @ 9,999
+LMP AYM JMR DF 19,998
+1 ES SALJU COCO JELLY 8,000
+1 MINERAL WATER 9,900
+1 CHINESE TEA JASMINE 9,900
+Sub Total(Rp): 97,793
+SC 5%(Rp): 4,890
+Pb1 10%(Rp): 10,269
+Total(Rp): 112,952
+Pay Amount : 112,952
+`;
+
+describe('baris jumlah @ harga satuan', () => {
+  it('memakai "5 @ 9,999" sebagai porsi menu di bawahnya, bukan menu sendiri', () => {
+    const r = parseReceipt(GUEST_CHECK);
+    expect(r.items.map((it) => [it.name, it.qty, it.price])).toEqual([
+      ['GAO ZI DF', 5, 9999],
+      ['LMP AYM JMR DF', 2, 9999],
+      ['ES SALJU COCO JELLY', 1, 8000],
+      ['MINERAL WATER', 1, 9900],
+      ['CHINESE TEA JASMINE', 1, 9900],
+    ]);
+    expect([r.servicePct, r.taxPct, r.matches]).toEqual([5, 10, true]);
+  });
+
+  it('tetap jalan kalau harga satuannya salah baca sedikit', () => {
+    const r = parseReceipt(GUEST_CHECK.replace('2 @ 9,999', 'z0     9,993'));
+    expect(r.items[1]).toEqual({ name: 'LMP AYM JMR DF', qty: 2, price: 9999 });
+    expect(r.matches).toBe(true);
+  });
+
+  it('tidak membaca nomor telepon atau "25(1)" sebagai harga', () => {
+    const r = parseReceipt(GUEST_CHECK.replace('021-12345678', '121-21064814').replace('25(1)', '2501)'));
+    expect(r.items).toHaveLength(5);
+    expect(r.matches).toBe(true);
+  });
+});
+
+describe('subtotal dihitung mundur dari TOTAL', () => {
+  // Hasil OCR asli dari foto beresolusi rendah: subtotal, service, pajak, dan satu menu salah baca.
+  const NOISY = `
+Guest Check
+Table: 25 Check: 00070
+(pen Time : 24/1124 17:16
+Frint By: KASIR                  & ..
+2501)                               z
+86     9,999                      w
+GAO Z1 DF              49,995          z
+z0     9,999                       5.
+LMP AYM JMR DF         19,998          :
+1 ES SALJU COCSO JELLY     8,000         &
+1 MINERAL WATER          9,500         x
+1  CHINESE TEA JASMINE     9,900        5
+Sub Total (Rn):        97,193       |
+SC S4(RD):          4,89)
+P1 10OX(Rp):         10,263
+Total (R3):        112,952
+Pay Amount :           112,952
+`;
+
+  it('membetulkan subtotal dan pajak dari TOTAL, lalu menunjuk menu yang mungkin salah baca', () => {
+    const r = parseReceipt(NOISY);
+    expect([r.subtotal, r.service, r.tax]).toEqual([97793, 4890, 10269]);
+    expect(r.guesses[0]).toMatch(/dihitung ulang dari TOTAL jadi 97\.793/);
+    expect(r.matches).toBe(false);
+    expect(r.warnings.join(' ')).toMatch(/MINERAL WATER \(9\.500 → 9\.900\?\)/);
+  });
+
+  it('tidak menebak kalau persennya tidak bulat', () => {
+    const r = parseReceipt(`
+      Nasi goreng 50.000
+      Subtotal 51.000
+      Service 3.170
+      Total 54.170
+    `);
+    expect(r.guesses).toEqual([]);
+    expect(r.matches).toBe(false);
+  });
+});
+
+describe('jumlah porsi yang tidak wajar', () => {
+  it('membaca "32 Nasi Goreng 64.000" sebagai 2 porsi', () => {
+    const r = parseReceipt(BASIC.replace(/^.*Nasi Goreng.*$/m, '32 Nasi Goreng         64.000'));
+    expect(r.items[0]).toEqual({ name: 'Nasi Goreng', qty: 2, price: 32000 });
+    expect(r.guesses[0]).toMatch(/Jumlah 32 pada Nasi Goreng/);
+  });
+
+  it('tidak mengubah jumlah besar yang wajar', () => {
+    const r = parseReceipt('12 Es Teh 96.000\nTOTAL 96.000');
+    expect(r.items[0]).toEqual({ name: 'Es Teh', qty: 12, price: 8000 });
+  });
+});

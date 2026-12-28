@@ -37,7 +37,10 @@ function paperBox(source, sw, sh) {
   const ctx = small.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(source, 0, 0, small.width, small.height);
-  const box = findPaper(grayOf(ctx, small.width, small.height), small.width, small.height, 12);
+  const d = ctx.getImageData(0, 0, small.width, small.height).data;
+  const tint = new Uint8ClampedArray(small.width * small.height);
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) tint[j] = Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]);
+  const box = findPaper(grayOf(ctx, small.width, small.height), small.width, small.height, 12, tint);
   return box ? { x: box.x / k, y: box.y / k, w: box.w / k, h: box.h / k } : { x: 0, y: 0, w: sw, h: sh };
 }
 

@@ -17,6 +17,21 @@ describe('findPaper', () => {
     expect(findPaper(gray, W, H)).toEqual({ x: 64, y: 96, w: 192, h: 320 });
   });
 
+  it('memisahkan kertas dari meja kayu yang sama terangnya lewat warna', () => {
+    const W = 320;
+    const H = 480;
+    const gray = new Uint8Array(W * H);
+    const tint = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const inPaper = x >= 64 && x < 256 && y >= 96 && y < 416;
+        gray[y * W + x] = inPaper ? (y % 24 === 0 && x % 3 === 0 ? 60 : 225) : 205; // kayu terang dan rata
+        tint[y * W + x] = inPaper ? 3 : 60; // kertas abu-abu, kayu oranye
+      }
+    expect(findPaper(gray, W, H)).toEqual({ x: 0, y: 0, w: 320, h: 480 }); // tanpa warna: seluruh foto
+    expect(findPaper(gray, W, H, 16, tint)).toEqual({ x: 64, y: 96, w: 192, h: 320 });
+  });
+
   it('tidak memotong kalau tidak ada kertas yang jelas', () => {
     const W = 160;
     const H = 160;

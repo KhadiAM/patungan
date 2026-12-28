@@ -58,8 +58,9 @@ Kalau PDF-nya hasil scan tanpa teks, halamannya digambar lalu dibaca seperti fot
 ([`src/lib/ocr.js`](src/lib/ocr.js)):
 
 1. Dipotong ke kertasnya ([`paper.js`](src/lib/paper.js)). Foto dibagi jadi blok
-   kecil; blok kertas itu terang dan rata, latar seperti karpet berbintik. Tanpa
-   langkah ini, tekstur karpet terbaca sebagai teks sampah.
+   kecil; blok kertas itu terang, rata, dan nyaris tak berwarna, sedangkan latar
+   berbintik (karpet) atau kekuningan (meja kayu terang). Tanpa langkah ini,
+   tekstur latar terbaca sebagai teks sampah di tepi baris.
 2. Diperbesar, lalu dijadikan hitam-putih dengan ambang adaptif
    ([`binarize.js`](src/lib/binarize.js), metode Bradley-Roth): tiap piksel
    dibandingkan dengan sekitarnya, jadi bagian struk yang kena bayangan tetap
@@ -72,8 +73,10 @@ Teks hasilnya dipilah oleh [`src/lib/receipt.js`](src/lib/receipt.js):
 
 1. Baris yang diakhiri nominal dianggap menu sampai bertemu Subtotal/Harga Jual.
    Jumlah porsi dibaca dari bentuk `2 Nasi goreng`, `Es teh x4`, `2 @32.000`,
-   `3 x 18.000` di baris bawahnya, atau kolom minimarket
-   `PIATTOS SAPI PNG 68G  2  11200  22,400`.
+   `3 x 18.000` di baris bawahnya, kolom minimarket
+   `PIATTOS SAPI PNG 68G  2  11200  22,400`, atau baris `5 @ 9,999` di atas nama
+   menu (seperti guest check restoran). Baris `5 @` itu bukan menu sendiri: yang
+   dipakai nominal di ujung baris menu di bawahnya, `GAO ZI DF  49,995`.
 2. Nominal dalam kurung di antara menu, misalnya `VC PIATTOS ... (8,200)`, adalah
    voucher. Voucher dipotong dari menu yang namanya paling mirip, supaya
    potongannya dinikmati orang yang memakan menu itu.
@@ -88,7 +91,12 @@ Teks hasilnya dipilah oleh [`src/lib/receipt.js`](src/lib/receipt.js):
    digit yang meleset (`13.059` untuk service 5% dari 261.000), subtotal yang
    salah baca, atau baris menu murah yang rusak tapi nominalnya pas menutup
    selisih. Perbaikan hanya dipakai kalau hasilnya persis sama dengan TOTAL, dan
-   selalu ditampilkan ke pengguna. Kalau tetap tidak cocok, muncul peringatan.
+   selalu ditampilkan ke pengguna.
+6. Kalau service dan pajak terbaca sebagai persen yang bulat, subtotal bisa
+   dihitung mundur dari TOTAL (yang biasanya tercetak paling jelas). Kalau setelah
+   itu jumlah menu masih selisih, aplikasi menunjuk menu yang cukup diubah satu
+   digit untuk menutup selisihnya, misalnya `MINERAL WATER (9.500 → 9.900?)`.
+   Menunya tidak diubah otomatis; pengguna yang memastikan.
 
 Siapa makan apa tetap ditandai sendiri, karena itu tidak tertulis di struk.
 
