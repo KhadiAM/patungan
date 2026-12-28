@@ -125,6 +125,20 @@ function smallItem(line) {
   return unit && unit * qty === a.value ? a : null;
 }
 
+/**
+ * Angka nyasar di tengah kata kapital pada nama menu: "GAO Z1 DF" -> "GAO ZI DF".
+ * Hanya kata pendek (maks. 4 huruf) dengan satu digit 0/1/5/8 yang bukan di depan,
+ * supaya ukuran seperti "68G" dan kode seperti "COK100" tidak ikut berubah.
+ * Simbol £/€ di awal kata hampir selalu huruf E yang salah baca.
+ */
+function tidyName(name) {
+  return name
+    .replace(/(?<=^|\s)[£€](?=\p{L})/gu, 'E') // "£s Teh" -> "Es Teh"
+    .replace(/(?<=^|\s)[A-Z]+[0158][A-Z]*(?=\s|$)/g, (t) =>
+      t.length <= 4 ? t.replace(/[0158]/, (d) => ({ 0: 'O', 1: 'I', 5: 'S', 8: 'B' })[d]) : t,
+    );
+}
+
 const hasWord = (s) => /[a-z]{2,}/i.test(s);
 const words = (s) =>
   s
@@ -346,6 +360,7 @@ export function parseReceipt(text) {
   found.alts = { subtotal: [], service: [], tax: [], total: [] };
   const altsOf = new Map(); // menu -> bacaan kedua untuk nominal barisnya
   const addItem = (it, a) => {
+    it.name = tidyName(it.name);
     items.push(it);
     if (a?.alts.length) altsOf.set(it, { line: a.value, alts: a.alts });
   };

@@ -9,6 +9,8 @@
 // Kalau tetap belum cocok tanpa perbaikan, semua angka dibaca ulang satu per satu
 // dengan OCR khusus digit. Bacaan kedua itu ditulis di samping angkanya ("3,500⟦9,900⟧"),
 // dan receipt.js memilih bacaan yang membuat struknya konsisten.
+// Nama menu tidak bisa dicek silang seperti angka, jadi tiap nama dibaca ulang di tiga
+// ukuran dan dipakai suara terbanyak per kata ("GAD" sekali, "GAO" dua kali -> GAO).
 import { binarize } from './binarize';
 import { findPaper } from './paper';
 import { linesFromParts } from './pdfText';
@@ -115,14 +117,24 @@ async function ocrBest(pages, onProgress, judge) {
       if (!best || score > best.score) best = { text, score, read };
       if (score >= GOOD) break;
     }
+    const { read } = best;
+    const names = await rereadNames(worker, pages, crops, read, (i, n) => {
+      label = `Membaca ulang nama menu (${i}/${n})`;
+    });
+    if (names.size) {
+      const text = compose(read, names);
+      const score = judge(text);
+      if (score >= best.score) best = { ...best, text, score };
+    }
     if (best.score < GOOD) {
-      const text = await rereadNumbers(worker, pages, crops, best.read, (i, n) => {
+      const alts = await rereadNumbers(worker, pages, crops, read, (i, n) => {
         label = `Membaca ulang angka (${i}/${n})`;
       });
+      const text = compose(read, names, alts);
       const score = judge(text);
       // Teks dengan bacaan kedua berisi semua isi teks lama ditambah pilihan angka, jadi kalau
       // hasilnya juga cocok dengan TOTAL, teks ini yang dipakai walaupun catatannya lebih banyak.
-      if (score > best.score || score >= GOOD - 100) best = { text, score };
+      if (score > best.score || score >= GOOD - 100) best = { ...best, text, score };
     }
     return { text: best.text, score: best.score, attempts: tries };
   } finally {
@@ -151,20 +163,51 @@ function cut(canvas, box, k) {
   return out;
 }
 
+/** Teks lengkap dari hasil OCR per kata, dengan kata yang diganti (nama) dan bacaan kedua (angka). */
+function compose(read, names = new Map(), alts = new Map()) {
+  return read
+    .map((page) =>
+      page.lines
+        .map((l) => {
+          let t = l.text.replace(/\n$/, '');
+          let from = 0;
+          for (const w of l.words) {
+            const at = t.indexOf(w.text, from);
+            if (at < 0) continue;
+            let end = at + w.text.length;
+            if (names.has(w)) {
+              t = t.slice(0, at) + names.get(w) + t.slice(end);
+              end = at + names.get(w).length;
+            }
+            const a = alts.get(w);
+            if (a?.size) {
+              const mark = `⟦${[...a].join('|')}⟧`;
+              t = t.slice(0, end) + mark + t.slice(end);
+              end += mark.length;
+            }
+            from = end;
+          }
+          return t;
+        })
+        .join('\n'),
+    )
+    .join('\n');
+}
+
 /**
  * Membaca ulang setiap angka dengan OCR khusus digit (0-9 . ,), di dua ukuran gambar
- * tanpa ambang hitam-putih. Hasil yang berbeda ditulis sebagai bacaan kedua: "3,500⟦9,900⟧".
+ * tanpa ambang hitam-putih. Hasilnya bacaan kedua per kata, ditulis compose() sebagai "3,500⟦9,900⟧".
  */
 async function rereadNumbers(worker, pages, crops, read, onStep) {
   const numbersOf = (r) => r.lines.flatMap((l) => l.words.filter((w) => NUMBER.test(w.text.trim())));
   const total = read.reduce((s, r) => s + numbersOf(r).length, 0) * 2;
+  const alts = new Map();
   let done = 0;
   await worker.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,' });
   try {
-    const out = [];
     for (let n = 0; n < pages.length; n++) {
       const nums = numbersOf(read[n]);
-      const alts = new Map(nums.map((w) => [w, new Set()]));
+      for (const w of nums) alts.set(w, new Set());
       for (const width of [1250, 1700]) {
         const gray = render(pages[n].source, crops[n], { width, adaptive: false });
         const k = gray.width / read[n].width;
@@ -174,28 +217,74 @@ async function rereadNumbers(worker, pages, crops, read, onStep) {
           if (CLEAN_NUMBER.test(t) && t !== w.text) alts.get(w).add(t);
         }
       }
-      const lines = read[n].lines.map((l) => {
-        let t = l.text.replace(/\n$/, '');
-        let from = 0;
-        for (const w of l.words) {
-          const at = t.indexOf(w.text, from);
-          if (at < 0) continue;
-          from = at + w.text.length;
-          const a = alts.get(w);
-          if (a?.size) {
-            const mark = `⟦${[...a].join('|')}⟧`;
-            t = t.slice(0, from) + mark + t.slice(from);
-            from += mark.length;
-          }
-        }
-        return t;
-      });
-      out.push(lines.join('\n'));
     }
-    return out.join('\n');
+    return alts;
   } finally {
     await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
   }
+}
+
+// Baris yang bukan menu walaupun berakhir dengan angka.
+const NOT_MENU = /total|serv|pajak|\bpb|tax|ppn|tunai|bayar|kembali|amount|cash|change|diskon|disc|telp|npwp/i;
+
+/** Kata-kata nama menu di satu baris: dari kata berhuruf pertama sampai sebelum nominal di ujung. */
+function nameWords(line) {
+  if (NOT_MENU.test(line.text)) return null;
+  const ws = line.words;
+  let last = ws.length - 1;
+  while (last >= 0 && !NUMBER.test(ws[last].text.trim())) last--;
+  if (last < 1) return null;
+  const lettered = (w) => /\p{L}{2,}/u.test(w.text);
+  const first = ws.findIndex(lettered);
+  if (first < 0 || first >= last) return null;
+  const words = ws.slice(first, last);
+  while (words.length && !/\p{L}/u.test(words.at(-1).text)) words.pop();
+  return words.length ? words : null;
+}
+
+/**
+ * Membaca ulang nama tiap menu di tiga ukuran gambar, lalu memilih per kata bacaan yang
+ * muncul paling sering. Bacaan pertama hanya diganti kalau ada bacaan lain yang muncul
+ * minimal dua kali dan lebih sering daripada bacaan pertama.
+ * Hasil: Map kata -> teks pengganti.
+ */
+async function rereadNames(worker, pages, crops, read, onStep) {
+  const WIDTHS = [1250, 1700, 2200];
+  const rows = read.map((r) => r.lines.map(nameWords).filter(Boolean));
+  const total = rows.reduce((s, r) => s + r.length, 0) * WIDTHS.length;
+  const votes = new Map(); // baris -> daftar bacaan (array kata)
+  let done = 0;
+  await worker.setParameters({ tessedit_pageseg_mode: '7' });
+  try {
+    for (let n = 0; n < pages.length; n++) {
+      for (const width of WIDTHS) {
+        const gray = render(pages[n].source, crops[n], { width, adaptive: false });
+        const k = gray.width / read[n].width;
+        for (const words of rows[n]) {
+          onStep(++done, total);
+          const box = {
+            x0: Math.min(...words.map((w) => w.bbox.x0)),
+            y0: Math.min(...words.map((w) => w.bbox.y0)),
+            x1: Math.max(...words.map((w) => w.bbox.x1)),
+            y1: Math.max(...words.map((w) => w.bbox.y1)),
+          };
+          const tokens = (await worker.recognize(cut(gray, box, k))).data.text.trim().split(/\s+/);
+          if (tokens.length === words.length) votes.set(words, [...(votes.get(words) ?? []), tokens]);
+        }
+      }
+    }
+  } finally {
+    await worker.setParameters({ tessedit_pageseg_mode: '6' });
+  }
+  const out = new Map();
+  for (const [words, readings] of votes)
+    words.forEach((w, i) => {
+      const count = new Map([[w.text, 1]]);
+      for (const r of readings) count.set(r[i], (count.get(r[i]) ?? 0) + 1);
+      const [top, n] = [...count].sort((a, b) => b[1] - a[1])[0];
+      if (top !== w.text && n >= 2 && n > count.get(w.text)) out.set(w, top);
+    });
+  return out;
 }
 
 async function readPdf(file, onProgress, judge) {

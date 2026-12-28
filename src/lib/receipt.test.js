@@ -426,3 +426,16 @@ soft Print z3
     expect(r.guesses[0]).toMatch(/CHINESE TEA JASMINE: terbaca 9\.901, dipakai 9\.900/);
   });
 });
+
+describe('nama menu', () => {
+  it('membetulkan angka nyasar di kata kapital pendek, tapi tidak ukuran atau kode', () => {
+    const r = parseReceipt(`
+      GAO Z1 DF          49.995
+      PIATTOS SAPI PNG 68G 2 11200   22.400
+      GERY MLKS SLT COK100    6.900
+      4 £s Teh Manis         32.000
+      TOTAL 111.295
+    `);
+    expect(r.items.map((it) => it.name)).toEqual(['GAO ZI DF', 'PIATTOS SAPI PNG 68G', 'GERY MLKS SLT COK100', 'Es Teh Manis']);
+  });
+});
