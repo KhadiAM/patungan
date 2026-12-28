@@ -124,8 +124,14 @@ function ScanReceipt({ onApply, onUndo }) {
       const applied = parsed.items.length > 0;
       if (applied) onApply(parsed);
       setState({ parsed, text, source, attempts, applied });
-    } catch {
-      setState({ error: 'Struk tidak bisa dibaca. Kalau foto, coba foto ulang dengan cahaya yang cukup dan latar polos.' });
+    } catch (e) {
+      const heic = /heic|heif/i.test(file.type) || /\.hei[cf]$/i.test(file.name);
+      setState({
+        error: heic
+          ? 'Foto HEIC (format bawaan iPhone) belum bisa dibaca browser. Kirim sebagai JPG, atau screenshot fotonya lalu pilih screenshot itu.'
+          : 'Struk tidak bisa dibaca. Kalau foto, coba foto ulang dengan cahaya yang cukup dan latar polos.',
+        detail: `${file.type || 'tanpa tipe'}, ${Math.round(file.size / 1024)} KB: ${e?.message || e}`,
+      });
     }
   };
 
@@ -176,6 +182,7 @@ function ScanReceipt({ onApply, onUndo }) {
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-print">{state.error}</p>
           {pick}
+          <p className="w-full text-xs text-soft">Detail: {state.detail}</p>
         </div>
       )}
 

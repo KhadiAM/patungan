@@ -9,7 +9,8 @@
  */
 export function binarize(gray, W, H, t = 0.15) {
   const r = Math.max(8, Math.round(W / 16)) >> 1; // setengah lebar jendela
-  const sum = new Float64Array((W + 1) * (H + 1)); // integral image
+  // Integral image. Uint32 cukup sampai ~16 juta piksel (255 x 16 juta < 2^32) dan hemat memori.
+  const sum = new Uint32Array((W + 1) * (H + 1));
   for (let y = 0; y < H; y++) {
     let row = 0;
     for (let x = 0; x < W; x++) {

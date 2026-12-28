@@ -18,6 +18,7 @@ const ATTEMPTS = [
   { width: 1700, adaptive: false },
   { width: 2200, adaptive: true },
 ];
+const MAX_PIXELS = 6_000_000;
 const GOOD = 1000; // skor dari judge() saat hasil sudah cocok dengan TOTAL
 
 function grayOf(ctx, w, h) {
@@ -42,7 +43,9 @@ function paperBox(source, sw, sh) {
 
 /** Potong ke kertas, ubah ke lebar tertentu, lalu jadikan hitam-putih. */
 function render(source, crop, { width, adaptive }) {
-  const scale = Math.min(3, width / crop.w);
+  // Batasi jumlah piksel: struk panjang yang diperbesar bisa puluhan megapiksel dan
+  // membuat browser HP kehabisan memori.
+  const scale = Math.min(3, width / crop.w, Math.sqrt(MAX_PIXELS / (crop.w * crop.h)));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(crop.w * scale);
   canvas.height = Math.round(crop.h * scale);
