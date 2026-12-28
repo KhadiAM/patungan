@@ -101,7 +101,7 @@ foto struk minimarket asli (alamat, tanggal, dan nama kasir sudah diganti).
 ```bash
 npm install
 npm run dev     # http://localhost:5173/patungan/
-npm test        # unit test perhitungan, termasuk 200 kasus pembulatan
+npm test        # unit test perhitungan (termasuk 200 kasus pembulatan) dan pembaca struk
 npm run build
 ```
 
