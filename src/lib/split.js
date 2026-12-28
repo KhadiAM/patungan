@@ -11,6 +11,9 @@
  * 5. Ongkir atau biaya tetap lain dibagi rata ke semua orang.
  * 6. Pembulatan: ke rupiah terdekat dengan total yang tetap sama dengan struk,
  *    atau dibulatkan ke atas ke Rp100/500/1.000 dengan sisa ditampilkan.
+ *    Restoran membulatkan service dan pajak per baris (4.889,65 dicetak 4.890), jadi
+ *    hitungan dari persen bisa selisih 1-2 rupiah dari TOTAL di struk. Kalau
+ *    opts.receiptTotal diisi dan selisihnya sekecil itu, TOTAL struk yang dipakai.
  */
 
 export function computeSplit(people, items, opts = {}) {
@@ -63,22 +66,21 @@ export function computeSplit(people, items, opts = {}) {
   });
 
   const exactTotal = rows.reduce((s, r) => s + r.exact, 0);
-  const total = Math.round(exactTotal);
+  const printed = Number(opts.receiptTotal) || 0;
+  const total = printed && Math.abs(printed - exactTotal) <= 2 ? printed : Math.round(exactTotal);
   const unit = [1, 100, 500, 1000].includes(Number(rounding)) ? Number(rounding) : 1;
 
   if (unit === 1) {
     // Metode sisa terbesar: bulatkan ke bawah, lalu bagikan sisa rupiah ke pecahan terbesar,
     // supaya jumlah semua orang sama persis dengan total struk.
+    // Kalau TOTAL struk sedikit di bawah hitungan, rupiahnya dikurangi dari pecahan terkecil.
     const floors = rows.map((r) => Math.floor(r.exact));
     let left = total - floors.reduce((s, v) => s + v, 0);
     const order = rows
       .map((r, i) => ({ i, frac: r.exact - Math.floor(r.exact) }))
       .sort((a, b) => b.frac - a.frac || a.i - b.i);
-    for (const { i } of order) {
-      if (left <= 0) break;
-      floors[i] += 1;
-      left -= 1;
-    }
+    for (let k = 0; left > 0; k = (k + 1) % order.length, left--) floors[order[k].i] += 1;
+    for (let k = order.length - 1; left < 0; k = (k - 1 + order.length) % order.length, left++) floors[order[k].i] -= 1;
     rows.forEach((r, i) => (r.pay = floors[i]));
   } else {
     rows.forEach((r) => (r.pay = Math.ceil(r.exact / unit - 1e-9) * unit));

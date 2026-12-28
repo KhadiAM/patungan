@@ -128,3 +128,30 @@ describe('porsi per orang', () => {
     expect(r.portions).toEqual([{ name: 'Nasi goreng', marked: 4, qty: 5 }]);
   });
 });
+
+describe('TOTAL struk', () => {
+  const people = [
+    { id: 'a', name: 'A' },
+    { id: 'b', name: 'B' },
+  ];
+  const items = [{ name: 'Menu', price: '97793', qty: '1', eaters: [] }];
+  const opts = { servicePct: 5, taxPct: 10, taxBase: 'service' };
+
+  it('memakai TOTAL struk kalau hitungan dari persen hanya selisih pembulatan', () => {
+    // 97.793 + 5% + 10% = 112.950,92, sedangkan struk mencetak 112.952 (service dan pajak dibulatkan ke atas).
+    expect(computeSplit(people, items, opts).total).toBe(112951);
+    const r = computeSplit(people, items, { ...opts, receiptTotal: 112952 });
+    expect(r.total).toBe(112952);
+    expect(r.rows.reduce((s, x) => s + x.pay, 0)).toBe(112952);
+  });
+
+  it('kembali menghitung sendiri kalau menunya sudah diubah', () => {
+    const r = computeSplit(people, [{ ...items[0], price: '90000' }], { ...opts, receiptTotal: 112952 });
+    expect(r.total).toBe(103950);
+  });
+
+  it('bisa juga sedikit di bawah hitungan', () => {
+    const r = computeSplit(people, items, { ...opts, receiptTotal: 112950 });
+    expect(r.rows.reduce((s, x) => s + x.pay, 0)).toBe(112950);
+  });
+});

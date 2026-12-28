@@ -6,6 +6,9 @@
 // Hasil OCR berubah-ubah tergantung ukuran dan olahan gambar: tiap percobaan bisa
 // kehilangan baris yang berbeda. Jadi kalau hasil pertama belum cocok dengan TOTAL,
 // foto dibaca lagi dengan pengaturan lain dan hasil terbaik yang dipakai.
+// Kalau tetap belum cocok tanpa perbaikan, semua angka dibaca ulang satu per satu
+// dengan OCR khusus digit. Bacaan kedua itu ditulis di samping angkanya ("3,500⟦9,900⟧"),
+// dan receipt.js memilih bacaan yang membuat struknya konsisten.
 import { binarize } from './binarize';
 import { findPaper } from './paper';
 import { linesFromParts } from './pdfText';
@@ -97,20 +100,101 @@ async function ocrBest(pages, onProgress, judge) {
     let tries = 0;
     for (let attempt = 0; attempt < ATTEMPTS.length; attempt++) {
       const texts = [];
+      const read = [];
       for (let n = 0; n < pages.length; n++) {
         label = attempt ? `Belum cocok, membaca ulang dengan pengaturan lain (${attempt + 1}/${ATTEMPTS.length})` : 'Membaca struk';
         if (pages.length > 1) label += `, halaman ${n + 1}/${pages.length}`;
-        texts.push((await worker.recognize(render(pages[n].source, crops[n], ATTEMPTS[attempt]))).data.text);
+        const canvas = render(pages[n].source, crops[n], ATTEMPTS[attempt]);
+        const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
+        texts.push(data.text);
+        read.push({ width: canvas.width, lines: (data.blocks ?? []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines)) });
       }
       const text = texts.join('\n');
       const score = judge(text);
       tries = attempt + 1;
-      if (!best || score > best.score) best = { text, score };
+      if (!best || score > best.score) best = { text, score, read };
       if (score >= GOOD) break;
     }
-    return { ...best, attempts: tries };
+    if (best.score < GOOD) {
+      const text = await rereadNumbers(worker, pages, crops, best.read, (i, n) => {
+        label = `Membaca ulang angka (${i}/${n})`;
+      });
+      const score = judge(text);
+      // Teks dengan bacaan kedua berisi semua isi teks lama ditambah pilihan angka, jadi kalau
+      // hasilnya juga cocok dengan TOTAL, teks ini yang dipakai walaupun catatannya lebih banyak.
+      if (score > best.score || score >= GOOD - 100) best = { text, score };
+    }
+    return { text: best.text, score: best.score, attempts: tries };
   } finally {
     await worker.terminate();
+  }
+}
+
+// Angka di struk: 9,999 / 112,952 / 4,29) / 97193
+const NUMBER = /^\(?\d{1,3}(?:[.,]\d{2,3})+\)?$|^\d{4,7}$/;
+const CLEAN_NUMBER = /^\d{1,3}(?:[.,]\d{3})+$|^\d{4,7}$/;
+
+/** Potongan kecil di sekitar satu kata, dengan tepi putih supaya OCR tidak terpotong. */
+function cut(canvas, box, k) {
+  const pad = 6;
+  const x = Math.max(Math.floor(box.x0 * k) - pad, 0);
+  const y = Math.max(Math.floor(box.y0 * k) - pad, 0);
+  const w = Math.min(Math.ceil((box.x1 - box.x0) * k) + 2 * pad, canvas.width - x);
+  const h = Math.min(Math.ceil((box.y1 - box.y0) * k) + 2 * pad, canvas.height - y);
+  const out = document.createElement('canvas');
+  out.width = w + 20;
+  out.height = h + 20;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.drawImage(canvas, x, y, w, h, 10, 10, w, h);
+  return out;
+}
+
+/**
+ * Membaca ulang setiap angka dengan OCR khusus digit (0-9 . ,), di dua ukuran gambar
+ * tanpa ambang hitam-putih. Hasil yang berbeda ditulis sebagai bacaan kedua: "3,500⟦9,900⟧".
+ */
+async function rereadNumbers(worker, pages, crops, read, onStep) {
+  const numbersOf = (r) => r.lines.flatMap((l) => l.words.filter((w) => NUMBER.test(w.text.trim())));
+  const total = read.reduce((s, r) => s + numbersOf(r).length, 0) * 2;
+  let done = 0;
+  await worker.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,' });
+  try {
+    const out = [];
+    for (let n = 0; n < pages.length; n++) {
+      const nums = numbersOf(read[n]);
+      const alts = new Map(nums.map((w) => [w, new Set()]));
+      for (const width of [1250, 1700]) {
+        const gray = render(pages[n].source, crops[n], { width, adaptive: false });
+        const k = gray.width / read[n].width;
+        for (const w of nums) {
+          onStep(++done, total);
+          const t = (await worker.recognize(cut(gray, w.bbox, k))).data.text.trim();
+          if (CLEAN_NUMBER.test(t) && t !== w.text) alts.get(w).add(t);
+        }
+      }
+      const lines = read[n].lines.map((l) => {
+        let t = l.text.replace(/\n$/, '');
+        let from = 0;
+        for (const w of l.words) {
+          const at = t.indexOf(w.text, from);
+          if (at < 0) continue;
+          from = at + w.text.length;
+          const a = alts.get(w);
+          if (a?.size) {
+            const mark = `⟦${[...a].join('|')}⟧`;
+            t = t.slice(0, from) + mark + t.slice(from);
+            from += mark.length;
+          }
+        }
+        return t;
+      });
+      out.push(lines.join('\n'));
+    }
+    return out.join('\n');
+  } finally {
+    await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
   }
 }
 

@@ -95,9 +95,13 @@ describe('parseReceipt', () => {
 
   it('menebak baris pajak yang labelnya rusak dari selisih ke TOTAL', () => {
     // Keluaran OCR asli dari foto struk yang buram: "PB1 10%" terbaca "PSI 108".
+    // Bentuk "P.. 10.." setelah subtotal sekarang langsung dikenali sebagai pajak.
     const r = parseReceipt(BASIC.replace('PB1 10%', 'PSI 108'));
-    expect(r).toMatchObject({ taxPct: 10, matches: true });
-    expect(r.guesses[0]).toMatch(/PSI 108.*pajak/);
+    expect(r).toMatchObject({ taxPct: 10, matches: true, guesses: [] });
+    // Label yang benar-benar tak terbaca tetap ditebak dari selisih ke TOTAL.
+    const rusak = parseReceipt(BASIC.replace('PB1 10%', 'XSI 108'));
+    expect(rusak).toMatchObject({ taxPct: 10, matches: true });
+    expect(rusak.guesses[0]).toMatch(/XSI 108.*pajak/);
   });
 
   it('membetulkan digit service yang salah baca kalau hasilnya cocok dengan TOTAL', () => {
@@ -115,7 +119,7 @@ describe('parseReceipt', () => {
       Kembali              a8.545
     `);
     expect(r).toMatchObject({ service: 13050, tax: 27405, servicePct: 5, taxPct: 10, matches: true });
-    expect(r.guesses).toHaveLength(2);
+    expect(r.guesses).toEqual(['Service terbaca 13.059, dibetulkan jadi 13.050 supaya cocok dengan TOTAL.']);
   });
 
   it('memakai jumlah menu kalau subtotal yang salah baca', () => {
@@ -335,5 +339,90 @@ describe('jumlah porsi yang tidak wajar', () => {
   it('tidak mengubah jumlah besar yang wajar', () => {
     const r = parseReceipt('12 Es Teh 96.000\nTOTAL 96.000');
     expect(r.items[0]).toEqual({ name: 'Es Teh', qty: 12, price: 8000 });
+  });
+});
+
+describe('bacaan kedua dari OCR', () => {
+  // Hasil OCR asli dari foto beresolusi rendah, dengan bacaan ulang khusus angka di dalam ⟦ ⟧.
+  const DUA_BACAAN = `
+Guest Check
+Table: 25 Check: 00070
+“86     9,999⟦95.999⟧                         3
+.—— GAD Z1 DF            49,995⟦493,995⟧        -
+z8     9,993                       Es
+LMP AYM JMR DF         19,998          :
+1 ES SALJU COCO JELLY     8,000         &
+1 MINERAL WATER          3,500⟦9,900⟧         E
+1 CHINESE TEA JASMINE     9,901⟦9,900⟧
+Sub Total(Ro):        37,193⟦97,193⟧
+SU 5E(RD):         4,29)⟦4,890⟧
+Ph1 108(Ro):      10,263
+Total (R3):        112,952
+`;
+
+  it('memilih gabungan bacaan yang membuat menu, subtotal, dan TOTAL konsisten', () => {
+    const r = parseReceipt(DUA_BACAAN);
+    expect(r.items.map((it) => [it.qty, it.price])).toEqual([
+      [5, 9999],
+      [2, 9999],
+      [1, 8000],
+      [1, 9900],
+      [1, 9900],
+    ]);
+    expect([r.subtotal, r.service, r.tax, r.matches]).toEqual([97793, 4890, 10269, true]);
+    expect(r.guesses).toContain('MINERAL WATER: terbaca 3.500, dibaca ulang 9.900.');
+  });
+
+  it('tidak memakai bacaan kedua kalau bacaan pertama sudah cocok', () => {
+    const r = parseReceipt(GUEST_CHECK.replace('GAO ZI DF 49,995', 'GAO ZI DF 49,995⟦493,995⟧'));
+    expect(r.items[0]).toEqual({ name: 'GAO ZI DF', qty: 5, price: 9999 });
+    expect(r.guesses).toEqual([]);
+  });
+
+  it('hasil cocok tanpa perbaikan dinilai lebih tinggi daripada yang cocok dengan perbaikan', () => {
+    expect(scoreParse(parseReceipt(GUEST_CHECK))).toBeGreaterThan(scoreParse(parseReceipt(DUA_BACAAN)));
+  });
+});
+
+describe('foto buram: bacaan kedua dan harga bulat', () => {
+  // Keluaran asli dari browser untuk foto 480 piksel (nama tempat, telepon, kasir diganti).
+  // "9,900" terbaca "9,901" di kedua bacaan; subtotal, service, dan pajak juga salah baca.
+  const BURAM = `
+n     Resto Contoh
+Ea               Mal Contoh
+|           1st FIsor No, 414           r
+             121-12345678            “SAK
+:                 Guest Check               r
+Table: 25 Check: 00070
+Cover      :2
+Cpen Time: 24/71/24 17:16             :
+Frint By   : KASIR                 Et
+2501)                               3
+: 0     9,999⟦9,939⟧                      &
+GAD Z1 DF            49,995        g
+z8     9,999⟦9,993⟧                       5
+LMP AYM JMR DF         19,998         3
+1 ES SALJU COCO JELLY     8,000
+1 MINERAL WATER          9,900⟦9,500⟧         z
+1 CHINESE TEA JASMINE     9,901⟦9,300⟧        z
+Sub Total(Ro):               37,193⟦97,193⟧             |
+SU 5E(RD):         4,89)⟦4,890⟧
+Ph1 108(R9):      10,263
+Total (R3):        112,952
+Pay Amount :           112,952
+soft Print z3
+`;
+
+  it('menghasilkan angka yang sama persis dengan struk aslinya', () => {
+    const r = parseReceipt(BURAM);
+    expect(r.items.map((it) => [it.qty, it.price])).toEqual([
+      [5, 9999],
+      [2, 9999],
+      [1, 8000],
+      [1, 9900],
+      [1, 9900],
+    ]);
+    expect([r.subtotal, r.service, r.tax, r.total, r.matches]).toEqual([97793, 4890, 10269, 112952, true]);
+    expect(r.guesses[0]).toMatch(/CHINESE TEA JASMINE: terbaca 9\.901, dipakai 9\.900/);
   });
 });

@@ -227,11 +227,16 @@ function ScanReceipt({ onApply, onUndo }) {
               ))}
             </ul>
           )}
-          {p.guesses.map((g) => (
-            <p key={g} className="text-soft">
-              {g}
-            </p>
-          ))}
+          {p.guesses.length > 0 && (
+            <div className="text-soft">
+              <p>Catatan pembacaan, cocokkan sekilas dengan struk:</p>
+              <ul className="list-inside list-disc">
+                {p.guesses.map((g) => (
+                  <li key={g}>{g}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {p.rounding !== 0 && <p className="text-soft">Struk mencantumkan pembulatan Rp{num(p.rounding)}, yang tidak ikut dibagi.</p>}
           {state.source === 'pdf' && <p className="text-soft">Teks diambil langsung dari PDF, tanpa OCR.</p>}
           {state.source === 'pdf-ocr' && <p className="text-soft">PDF ini hasil scan tanpa teks, jadi dibaca dengan OCR.</p>}
@@ -239,7 +244,7 @@ function ScanReceipt({ onApply, onUndo }) {
           {state.applied && <p className="text-soft">Sekarang tandai siapa makan apa di baris &ldquo;dimakan&rdquo;.</p>}
           <details className="text-soft">
             <summary className="cursor-pointer">{state.source === 'pdf' ? 'Teks dari PDF' : 'Teks hasil OCR'}</summary>
-            <pre className="pen mt-1 max-h-60 overflow-auto whitespace-pre-wrap bg-white/60 p-2 text-xs">{state.text}</pre>
+            <pre className="pen mt-1 max-h-60 overflow-auto whitespace-pre-wrap bg-white/60 p-2 text-xs">{state.text.replace(/⟦[^⟧]*⟧/g, '')}</pre>
           </details>
           <div className="flex flex-wrap items-center gap-3 pt-1">
             {pick}
@@ -309,7 +314,15 @@ export default function App() {
       return {
         ...s,
         items: r.items.map((it) => ({ id: newId(), name: it.name, price: String(it.price), qty: String(it.qty), eaters: [], counts: {} })),
-        opts: { ...s.opts, servicePct: r.servicePct, taxPct: r.taxPct, taxBase: r.taxBase, discount: { type: 'idr', value: r.discount } },
+        opts: {
+          ...s.opts,
+          servicePct: r.servicePct,
+          taxPct: r.taxPct,
+          taxBase: r.taxBase,
+          discount: { type: 'idr', value: r.discount },
+          // Dipakai hanya kalau hitungan dari persen selisih 1-2 rupiah dari TOTAL struk.
+          receiptTotal: r.matches ? r.total - r.rounding : 0,
+        },
       };
     });
   const undoReceipt = () => before.current && setSt(before.current);

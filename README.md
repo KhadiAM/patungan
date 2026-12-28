@@ -68,6 +68,11 @@ Kalau PDF-nya hasil scan tanpa teks, halamannya digambar lalu dibaca seperti fot
 3. Kalau hasilnya belum cocok dengan TOTAL, foto dibaca ulang dengan pengaturan
    lain (sampai 4 kali) dan yang dipakai hasil terbaik. Tiap percobaan OCR bisa
    kehilangan baris yang berbeda.
+4. Kalau masih belum cocok tanpa perbaikan, setiap angka dipotong dan dibaca ulang
+   dengan OCR khusus digit (`0-9 . ,`) di dua ukuran. Bacaan kedua itu tidak
+   langsung menggantikan yang pertama (saat diuji, bacaan ulang kadang lebih
+   buruk, misalnya `49,995` jadi `493,995`), tapi jadi pilihan untuk langkah
+   pencocokan di bawah.
 
 Teks hasilnya dipilah oleh [`src/lib/receipt.js`](src/lib/receipt.js):
 
@@ -97,6 +102,16 @@ Teks hasilnya dipilah oleh [`src/lib/receipt.js`](src/lib/receipt.js):
    itu jumlah menu masih selisih, aplikasi menunjuk menu yang cukup diubah satu
    digit untuk menutup selisihnya, misalnya `MINERAL WATER (9.500 → 9.900?)`.
    Menunya tidak diubah otomatis; pengguna yang memastikan.
+7. Kalau ada bacaan kedua, dipilih gabungan bacaan yang membuat semuanya
+   konsisten (jumlah menu = subtotal, subtotal + service + pajak = TOTAL) dengan
+   perubahan paling sedikit. Selain bacaan kedua, tiap menu boleh dibulatkan ke
+   ratusan terdekat kalau selisihnya di bawah Rp10 (`9,901` jadi 9.900), karena
+   harga menu hampir selalu bulat. Semua perubahan ditulis di panel hasil.
+
+Restoran membulatkan service dan pajak per baris (5% dari 97.793 = 4.889,65,
+dicetak 4.890), jadi hitungan dari persen bisa selisih 1 sampai 2 rupiah dari
+TOTAL. Karena itu TOTAL dari struk ikut disimpan, dan selama selisihnya sekecil
+itu, pembagian memakai TOTAL struk.
 
 Siapa makan apa tetap ditandai sendiri, karena itu tidak tertulis di struk.
 

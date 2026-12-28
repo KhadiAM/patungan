@@ -11,7 +11,17 @@
  * - persen service dan pajak dihitung dari nominalnya, bukan dari tulisan "10%",
  *   karena tulisan persen sering tidak dicetak atau salah terbaca.
  * Hasilnya dicocokkan ke TOTAL yang tercetak supaya salah baca ketahuan.
+ *
+ * Angka boleh membawa bacaan kedua dari OCR, ditulis "3,500⟦9,900⟧". Kalau bacaan pertama
+ * tidak cocok, dipilih gabungan bacaan yang membuat menu = subtotal dan subtotal + service
+ * + pajak = TOTAL, dengan perubahan paling sedikit.
  */
+
+// Label service dan pajak yang rusak, hanya dipakai setelah subtotal: "SU 5E(RD)", "P1 10OX(Rp)".
+const FUZZY = {
+  service: /^s\S?\s+\d{1,2}\s*[%xX8E]/i,
+  tax: /^p\S{0,2}\s+\d{1,2}\s*[%xX8EO0]/i,
+};
 
 const KEYS = {
   subtotal: /\bsub\s*-?\s*tota[l1]\b|\bharga\s*jual\b/i,
@@ -158,9 +168,111 @@ const tidyPct = (x) => {
 const roundness = (x) => Math.abs(x - Math.round(x * 2) / 2);
 const fmt = (n) => n.toLocaleString('id-ID');
 
-/** Nilai mutu hasil baca, untuk memilih percobaan OCR terbaik. Cocok dengan TOTAL selalu menang. */
+/** "3,500⟦9,900|9,500⟧" -> teks baris tanpa tanda, plus bacaan kedua untuk nominalnya. */
+function withAlts(raw) {
+  const marks = [...raw.matchAll(/⟦([^⟧]*)⟧/g)];
+  const text = clean(raw.replace(/⟦[^⟧]*⟧/g, ''));
+  const last = marks.at(-1);
+  const alts = last ? [...new Set(last[1].split('|').map((x) => toNum(x.trim())).filter((v) => v >= MIN_PRICE))] : [];
+  return { text, alts };
+}
+
+/**
+ * Memilih bacaan kedua yang membuat struk konsisten: jumlah menu = subtotal, dan
+ * subtotal + service + pajak = TOTAL. Subtotal juga boleh dihitung mundur dari TOTAL.
+ * Dipilih yang mengubah paling sedikit angka; setiap perubahan ditulis ke notes.
+ */
+function pickReadings(items, altsOf, found, notes) {
+  if (found.total == null || found.subtotal == null) return;
+  const sumOf = (list) => list.reduce((s, it) => s + it.qty * it.price, 0);
+  const itemsSum = sumOf(items);
+  const fits = (sub, s, t, T) => Math.abs(Math.max(sub - found.discount, 0) + s + t + found.rounding - T) <= 1;
+  if (itemsSum === found.subtotal && fits(found.subtotal, found.service, found.tax, found.total)) return;
+
+  // Tanpa bacaan kedua sama sekali (teks PDF, atau teks yang diketik), perbaikan biasa di parseReceipt yang dipakai.
+  if (![...altsOf.values()].some((x) => x.alts.length) && !Object.values(found.alts).some((x) => x.length)) return;
+
+  // Pilihan untuk tiap menu: bacaan kedua OCR, dan harga bulat terdekat kalau selisihnya di bawah
+  // Rp10 ("9,901" -> 9.900), karena harga menu hampir selalu bulat ratusan.
+  const choices = new Map();
+  for (const it of items) {
+    const line = it.qty * it.price;
+    const own = altsOf.get(it);
+    if (own && own.line !== line) continue; // sudah kena voucher
+    const list = (own?.alts ?? []).map((v) => ({ v, why: 'ocr' }));
+    const round = Math.round(line / 100) * 100;
+    if (round !== line && Math.abs(round - line) < 10 && !list.some((c) => c.v === round)) list.push({ v: round, why: 'round' });
+    if (list.length) choices.set(it, list);
+  }
+  const swappable = [...choices.keys()].slice(0, 12);
+  /** Perubahan menu paling sedikit supaya jumlahnya = target, atau null. */
+  const swapsFor = (target) => {
+    let reach = new Map([[itemsSum, []]]);
+    for (const it of swappable) {
+      const next = new Map(reach);
+      for (const [sum, picks] of reach)
+        for (const c of choices.get(it)) {
+          const k = sum - it.qty * it.price + c.v;
+          if (!next.has(k) || next.get(k).length > picks.length + 1) next.set(k, [...picks, [it, c]]);
+        }
+      reach = next;
+      if (reach.size > 5000) return null;
+    }
+    return reach.get(target) ?? null;
+  };
+
+  const opts = (v, alts) => [{ v, c: 0 }, ...alts.filter((x) => x !== v).map((x) => ({ v: x, c: 1, read: true }))];
+  let best = null;
+  for (const T of opts(found.total, found.alts.total))
+    for (const sv of opts(found.service, found.alts.service))
+      for (const tx of opts(found.tax, found.alts.tax)) {
+        const subs = opts(found.subtotal, found.alts.subtotal);
+        // Subtotal dari TOTAL, memakai tiap bacaan subtotal sebagai patokan persen.
+        for (const ref of [...subs]) {
+          const d = fromTotal({ ...found, total: T.v, service: sv.v, tax: tx.v }, Math.max(ref.v - found.discount, 0));
+          if (d) subs.push({ v: d.b + found.discount, c: 1, derived: d });
+        }
+        for (const sub of subs) {
+          const s = sub.derived ? sub.derived.s : sv.v;
+          const t = sub.derived ? sub.derived.t : tx.v;
+          if (!fits(sub.v, s, t, T.v)) continue;
+          const swaps = swapsFor(sub.v);
+          if (!swaps) continue;
+          const cost = T.c + sv.c + tx.c + sub.c + swaps.length + (s !== sv.v) + (t !== tx.v);
+          if (!best || cost < best.cost) best = { cost, T, sub, s, t, swaps };
+        }
+      }
+  if (!best) return;
+
+  const { T, sub, s, t, swaps } = best;
+  for (const [it, { v, why }] of swaps) {
+    const was = it.qty * it.price;
+    notes.push(
+      why === 'ocr'
+        ? `${it.name}: terbaca ${fmt(was)}, dibaca ulang ${fmt(v)}.`
+        : `${it.name}: terbaca ${fmt(was)}, dipakai ${fmt(v)} karena hanya itu yang membuat jumlah menu sama dengan subtotal.`,
+    );
+    if (v % it.qty === 0) it.price = v / it.qty;
+    else [it.qty, it.price] = [1, v];
+  }
+  if (sub.v !== found.subtotal)
+    notes.push(
+      sub.derived
+        ? `Subtotal terbaca ${fmt(found.subtotal)}, dihitung dari TOTAL jadi ${fmt(sub.v)} (service ${sub.derived.ps}%, pajak ${sub.derived.pt}%).`
+        : `Subtotal terbaca ${fmt(found.subtotal)}, dibaca ulang ${fmt(sub.v)}.`,
+    );
+  if (s !== found.service) notes.push(`Service terbaca ${fmt(found.service)}, jadi ${fmt(s)}.`);
+  if (t !== found.tax) notes.push(`Pajak terbaca ${fmt(found.tax)}, jadi ${fmt(t)}.`);
+  if (T.v !== found.total) notes.push(`TOTAL terbaca ${fmt(found.total)}, dibaca ulang ${fmt(T.v)}.`);
+  Object.assign(found, { subtotal: sub.v, service: s, tax: t, total: T.v });
+}
+
+/**
+ * Nilai mutu hasil baca, untuk memilih percobaan OCR terbaik. Cocok dengan TOTAL tanpa
+ * perbaikan paling tinggi (1000); cocok dengan perbaikan sedikit di bawahnya.
+ */
 export function scoreParse(r) {
-  if (r.matches) return 1000;
+  if (r.matches) return 1000 - Math.min(r.fixes ?? r.guesses.length, 9) * 10;
   return r.items.length * 10 + (r.total != null ? 30 : 0) + (r.subtotal ? 10 : 0) - r.warnings.length * 5;
 }
 
@@ -223,13 +335,20 @@ function suspects(items, gap) {
 export function parseReceipt(text) {
   const lines = String(text)
     .split(/\r?\n/)
-    .map(clean)
-    .filter(Boolean);
+    .map(withAlts)
+    .filter((l) => l.text);
 
   const items = [];
   const vouchers = [];
-  const notes = [];
+  const notes = []; // perbaikan salah baca
+  const info = []; // keterangan yang bukan perbaikan (voucher, PPN termasuk harga)
   const found = { subtotal: null, service: 0, tax: 0, discount: 0, rounding: 0, total: null };
+  found.alts = { subtotal: [], service: [], tax: [], total: [] };
+  const altsOf = new Map(); // menu -> bacaan kedua untuk nominal barisnya
+  const addItem = (it, a) => {
+    items.push(it);
+    if (a?.alts.length) altsOf.set(it, { line: a.value, alts: a.alts });
+  };
   let inItems = true;
   let pendingName = ''; // nama menu yang harganya ada di baris berikutnya
   const unknown = []; // baris bernominal setelah daftar menu yang labelnya tidak dikenali
@@ -238,21 +357,22 @@ export function parseReceipt(text) {
 
   // Baris tanpa nama yang ternyata bukan harga satuan: dipakai sebagai harga menu di atasnya.
   const flush = () => {
-    if (unitLine?.name) items.push({ name: splitQty(unitLine.name).name, qty: 1, price: unitLine.value });
+    if (unitLine?.name) addItem({ name: splitQty(unitLine.name).name, qty: 1, price: unitLine.value }, unitLine.a);
     unitLine = null;
   };
 
-  for (const line of lines) {
+  for (const { text: line, alts } of lines) {
     if (KEYS.rounding.test(line)) {
       const r = splitAmount(line) ?? splitAmount(line, SMALL);
       if (r) found.rounding += r.negative ? -r.value : r.value;
       continue;
     }
     if (KEYS.taxIncluded.test(line)) {
-      notes.push('Struk mencantumkan DPP dan PPN: pajaknya sudah termasuk harga, jadi tidak ditambahkan.');
+      info.push('Struk mencantumkan DPP dan PPN: pajaknya sudah termasuk harga, jadi tidak ditambahkan.');
       continue;
     }
     const a = splitAmount(line) ?? (inItems ? smallItem(line) : null);
+    if (a) a.alts = alts.filter((v) => v !== a.value);
     if (!a) {
       if (inItems && hasWord(line) && !KEYS.header.test(line)) {
         pendingName = line;
@@ -267,20 +387,31 @@ export function parseReceipt(text) {
 
     if (KEYS.subtotal.test(label)) {
       found.subtotal = a.value;
+      found.alts.subtotal = a.alts;
       inItems = false;
     } else if (KEYS.service.test(label)) {
       found.service += a.value;
+      found.alts.service.push(...a.alts);
       inItems = false;
     } else if (KEYS.tax.test(label)) {
       found.tax += a.value;
+      found.alts.tax.push(...a.alts);
       inItems = false;
     } else if (KEYS.discount.test(label)) {
       found.discount += a.value;
     } else if (KEYS.total.test(label)) {
       found.total = a.value; // total pertama; baris setelahnya pembayaran
+      found.alts.total = a.alts;
       break;
     } else if (KEYS.payment.test(label)) {
       break;
+    } else if (!inItems && FUZZY.service.test(label)) {
+      // "SC 5%(Rp)" yang terbaca "SU 5E(RD)": setelah subtotal, huruf S lalu angka persen.
+      found.service += a.value;
+      found.alts.service.push(...a.alts);
+    } else if (!inItems && FUZZY.tax.test(label)) {
+      found.tax += a.value;
+      found.alts.tax.push(...a.alts);
     } else if (!inItems) {
       unknown.push({ label, value: a.value });
     } else if (a.negative) {
@@ -291,7 +422,7 @@ export function parseReceipt(text) {
         // Baris tanpa nama dan tanpa harga satuan: bisa "5 @ 9,999" untuk menu di bawahnya,
         // bisa juga harga untuk nama menu di atasnya. Ditentukan oleh baris berikutnya.
         flush();
-        unitLine = { value: a.value, name: pendingName };
+        unitLine = { value: a.value, name: pendingName, a };
         pendingName = '';
         continue;
       }
@@ -307,7 +438,7 @@ export function parseReceipt(text) {
         if (n >= 1 && n <= 99 && Math.abs(n * unitLine.value - a.value) <= a.value * 0.01) {
           unitLine = null;
           const exact = a.value % n === 0;
-          items.push({ name, qty: exact ? n : 1, price: exact ? a.value / n : a.value });
+          addItem({ name, qty: exact ? n : 1, price: exact ? a.value / n : a.value }, a);
           pendingName = '';
           continue;
         }
@@ -325,13 +456,13 @@ export function parseReceipt(text) {
         }
       }
       const exact = a.value % qty === 0;
-      items.push({ name, qty: unit || exact ? qty : 1, price: unit ?? (exact ? a.value / qty : a.value) });
+      addItem({ name, qty: unit || exact ? qty : 1, price: unit ?? (exact ? a.value / qty : a.value) }, a);
     }
     pendingName = '';
   }
 
   flush();
-  applyVouchers(items, vouchers, notes);
+  applyVouchers(items, vouchers, info);
 
   // Baris menu yang rusak tapi nominalnya pas menutup selisih ke subtotal, misalnya
   // "IDM KTG PLSTK 1W. SDGs Lanus EU Ga.  200" (kantong plastik Rp200).
@@ -351,6 +482,8 @@ export function parseReceipt(text) {
     found.total = found.subtotal;
     notes.push('Baris TOTAL tidak terbaca, jadi dicocokkan ke subtotal (Harga Jual).');
   }
+
+  pickReadings(items, altsOf, found, notes);
 
   const itemsSum = items.reduce((s, it) => s + it.qty * it.price, 0);
   let subtotal = found.subtotal ?? itemsSum;
@@ -454,6 +587,7 @@ export function parseReceipt(text) {
     taxBase,
     matches: items.length > 0 && warnings.length === 0,
     warnings,
-    guesses,
+    guesses: [...info.filter((x, i) => info.indexOf(x) === i), ...guesses],
+    fixes: guesses.length,
   };
 }
